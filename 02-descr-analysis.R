@@ -8,11 +8,29 @@ setwd("/home/hannes/nc/qds/ps05-longitudinal-data-analysis/project")
 dat <- read.delim("0005_wang_ts.tsv", header = TRUE, sep = "\t")
 dat$date <- as.Date(dat$date, format = "%Y-%m-%d")
 
+# mina's selection
 sel_var <- c("id", "date", "sleep_duration", "stressed", "depressed",
              "sleeping", "act_walking_ep_0", "act_still_ep_0")
 sleep <- subset(x = dat, select = sel_var)
 
 ## descriptive stats ---------------------------------------------------------
+
+# number of participants
+length(unique(sleep$id))
+
+# number of observations
+nrow(sleep)
+
+# date span in weeks
+date_range <- range(sleep$date, na.rm = TRUE)
+as.numeric(difftime(date_range[2], date_range[1], units = "weeks")) |> round()
+
+# correlation matrix
+vars <- sleep[, c("stressed", "sleeping", "depressed")]
+cor(vars, use = "pairwise.complete.obs")
+
+
+## some plots ----------------------------------------------------------------
 
 avg_sleep <- aggregate(sleep_duration ~ date, sleep, mean, na.rm = TRUE)
 plot(avg_sleep$date, avg_sleep$sleep_duration, type = "l", xlab = "Date",
@@ -41,8 +59,6 @@ abline(lm(sleep_duration ~ stressed, data = sleep),
        col = "blue",
        lwd = 2)
 
-##############################################################################
-
 
 # Daily average sleep duration
 daily <- aggregate(sleep_duration ~ date, data = sleep,
@@ -54,18 +70,7 @@ all_dates <- seq(min(daily$date), max(daily$date), by = "day")
 y <- rep(NA_real_, length(all_dates))
 y[match(daily$date, all_dates)] <- daily$sleep_duration
 
-# Interpolate missing days, if any
-missing <- is.na(y)
-if (any(missing)) {
-  y[missing] <- approx(
-    x = which(!missing),
-    y = y[!missing],
-    xout = which(missing),
-    rule = 2
-  )$y
-}
-
-# Daily time series
+# daily time series
 sleep_ts <- stats::ts(y, frequency = 7)
 
 plot(sleep_ts,
@@ -83,18 +88,14 @@ legend("topright",
        lwd = c(1, 2))
 
 
-sleep_decomp <- stats::stl(sleep_ts, s.window = "periodic")
-plot(sleep_decomp)
-
-
-##############################################################################
+## weird observations --------------------------------------------------------
 
 walk <- grep("^act_walking", names(dat), value = TRUE)
 
-# dat[walk] |> colSums()
+dat[walk] |> colSums()
 # act_walking_ep_0 act_walking_ep_1 act_walking_ep_2 act_walking_ep_3
 #                0                0                0                0
 # act_walking_ep_4
 #                0
 
-
+# There are data points in in these columns??
