@@ -98,4 +98,4 @@ dat[walk] |> colSums()
 # act_walking_ep_4
 #                0
 
-# There are data points in in these columns??
+# There are data points in in these columns?? 
