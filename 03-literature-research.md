@@ -1,7 +1,4 @@
-
 https://reference.medscape.com/medline/abstract/20066610
-
-
 
 Longitudinal Analyses of the CrossCheck Schizophrenia Dataset
 

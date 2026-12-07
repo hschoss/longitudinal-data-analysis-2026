@@ -1,11 +1,11 @@
-# 02-descr-analysis.R
+# 05-descriptive-analysis.R
 # author: hannes
 # date: 2026-11-30 14:29
 
 ## data cleaning -------------------------------------------------------------
 
 setwd("/home/hannes/nc/qds/ps05-longitudinal-data-analysis/project")
-dat <- read.delim("0005_wang_ts.tsv", header = TRUE, sep = "\t")
+dat <- read.delim("data/0005_wang_ts.tsv", header = TRUE, sep = "\t")
 dat$date <- as.Date(dat$date, format = "%Y-%m-%d")
 
 # mina's selection

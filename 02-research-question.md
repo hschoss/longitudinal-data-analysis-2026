@@ -1,8 +1,8 @@
-**00-select-variables.R**
-
-**author: hannes**
-
-**date: 2026-11-30 18:07**
+---
+title:  "02-research-question.R"
+author: "Hannes, Mina"
+date:   2026-12-07 15:08
+---
 
 Schizophrenia is a mental disorder that involves hallucinations, delusions,
 disorganized thinking or behavior, and changes in emotional expression. It

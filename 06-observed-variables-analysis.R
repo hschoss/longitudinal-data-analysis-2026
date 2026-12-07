@@ -1,6 +1,6 @@
-# 02-descr-analysis.R
-# author: hannes
-# date: 2026-11-30 14:29
+# 06-observed-variables-analysis.R
+# author: hannes, mina
+# date: 2026-12-07 15:11
 
 # Load packages
 library(tidyverse)
@@ -9,7 +9,7 @@ library(knitr)
 ## data cleaning -------------------------------------------------------------
 
 setwd("/home/hannes/nc/qds/ps05-longitudinal-data-analysis/project")
-dat <- read.delim("0005_wang_ts.tsv", header = TRUE, sep = "\t")
+dat <- read.delim("data/0005_wang_ts.tsv", header = TRUE, sep = "\t")
 dat$date <- as.Date(dat$date, format = "%Y-%m-%d")
 
 # mina's selection
