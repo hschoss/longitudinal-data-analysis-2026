@@ -1,26 +1,18 @@
-hier schriebe ich was zur Literatur, 
-hab gerade aber keinen Bock.
+
+https://reference.medscape.com/medline/abstract/20066610
+
 
 
 Longitudinal Analyses of the CrossCheck Schizophrenia Dataset
 
-The dataset you linked is the CrossCheck study: 21 outpatients with
+
+Our dataset is from the CrossCheck study which looked at 21 outpatients with
 schizophrenia recently discharged from hospital, monitored with passive
-smartphone sensing for 2–8.5 months in an ongoing randomized controlled trial
-Wang2016 . It was the first system to combine continuous passive sensing with
-periodic self-reports to track mental health changes in schizophrenia Wang2016
-Adler2020 . The papers below are the main follow-on longitudinal analyses
-built on this cohort. What the Original Study Found
-
-Passively tracked sleep, mobility, conversation and smartphone-use features
-showed statistically significant associations with self-reported mental health
-indicators Wang2016 Bufano2023 . Inference models predicted aggregated EMA
-scores with a mean error of 7.6% of the score range Wang2016 . Critically,
-models without personalization did not work; performance improved as more
-subject-specific data entered training Wang2016 Wang2016.
+smartphone sensing for 2–8.5 months in an ongoing randomized controlled trial. Interestingly, It was the first system to combine continuous passive sensing with
+periodic self-reports to track mental health changes in schizophrenia. 
 
 
-## **Sleep Duration** in Schizophrenia: Modeling It in the CrossCheck Dataset
+## Sleep Duration in Schizophrenia: Modeling It in the CrossCheck Dataset
 
 Your design has three separable questions: what the literature says about
 sleep duration in schizophrenia, how well passive-sensing sleep estimates
@@ -222,5 +214,4 @@ Wu, J., Wang, T., & Jiang, X. (2025). Sleep disorder is associated with
 increased risk of major adverse cardiovascular events in patients with
 schizophrenia. *Frontiers in Neurology, 16*, 1601319-1601319.
 https://doi.org/10.3389/fneur.2025.1601319
- 
 
