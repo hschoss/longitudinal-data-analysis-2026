@@ -1,5 +1,5 @@
 ---
-title:  "02-research-question.R"
+title:  "02-research-question.md"
 author: "Hannes, Mina"
 date:   2026-12-07 15:08
 ---
@@ -37,10 +37,10 @@ source: https://www.nimh.nih.gov/health/statistics/schizophrenia?concern=%2F
 
 ## Hannes's selection --------------------------------------------------------
 
-| Variable | Role | Construct |
+| Variable | Role | Construct | Description |
 |---|---|---|---|
-| `sleep_duration` | Outcome | Objective sleep quantity |
-| `sleeping` | maybe 2nd outcome | Subjective sleep quality |
+| `sleep_duration` | Outcome | Objective sleep quantity | X
+| `sleeping` | maybe 2nd outcome | Subjective sleep quality | X
 | `voices` | Predictor | Hallucinations could disturb sleep and rest |
 | `harm` | Predictor | Paranoia, Fear and hypervigilance delay sleep |
 | `stressed` | Predictor | Distress  Arousal before bed |
@@ -54,16 +54,90 @@ symptoms, distress), which describe how patients feel with discrete sensor
 variables (walking, light exposure), that capture what they do and are exposed
 to.
 
+We will combine the variables based on significance anyway.
+
+**Create a latent variable model???**
+- there are better "latent variables" than sleep duration. 
+
+sleep effectiveness?
+
+restorative sleep
+
+sum of the scores, weighted sum
+
+first 
+
+structural equation modeling
+
+restorative sleep               ~
+merge(sleep duration, quality)  ~
+
+
+the thing is that we have a longitudinal case, you still have pretty much the
+suame thing. Are there changes over time.
+
+explicict modelling of y that changes over time.
+
+
+Sleep duration ~ 
+sleep quality ~ 
+
+first take the actively collected items here.
+
+check the distribution of the predictors
+
+latent variables are multivariate normal
+maximum likelihood estimation with a robsut adjustment for standard errors.
+
+how correlated are these variables
+
+rescaling of the variables
+
+how does sleep length and self directed sleep quality relate to the actual
+effectiveness of sleep?
+
+
+you will have to probably. 
+you shouldn't interpret this eta as some kind of sleep quality thing.
+
+
+
+you are trying to model the time component primarily
+
+the main goal is not to model the relation with the regressors, but the idea
+is to focus on the time coefficents.
+
+should we start right away by including time related variables?
+
+you have X, beta the zeta parameter. 
+you need to decide whether these variables are measured in the beginnign
+
+We think of the psychological variables as states.
+
+using the anova procedure and jsut select with them.
+
+check the exploratory factor analysis results at each time.
+
+otherise you will end up with something that is too complicated. 
+
+
+We also need to exclude walking hours!
 
 ## research question ---------------------------------------------------------
 
 We want to understand how psychological and behavioral factors relate to
-everyday sleep among people with schizophrenia. Sleep disturbances are common
+everyday sleep duration among people with schizophrenia. 
+
+
+Sleep disturbances are common
 in this population and have been associated with clinical symptoms and poorer
 functioning, making sleep important to study. Our primary question is: Within
 individuals, how are sleep duration and subjective sleep quality associated
 over time with psychotic symptoms—particularly paranoia and hallucinations—and
 other psychological or behavioral measures?
+
+We want to understand how psychological and behavioural factors relate to
+sleep duration. 
 
 Because passively measured sleep duration is available daily, it offers a
 relatively dense outcome for examining changes over time. The project can
@@ -81,3 +155,4 @@ analysis can establish.
 **How do psychotic symptoms and other psychological or behavioral measures
 relate to daily sleep duration and subjective sleep quality within individuals
 over time?**
+

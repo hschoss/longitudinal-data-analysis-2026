@@ -8,9 +8,12 @@ setwd("/home/hannes/nc/qds/ps05-longitudinal-data-analysis/project")
 dat <- read.delim("data/0005_wang_ts.tsv", header = TRUE, sep = "\t")
 dat$date <- as.Date(dat$date, format = "%Y-%m-%d")
 
+
+
 # mina's selection
 sel_var <- c("id", "date", "sleep_duration", "stressed", "depressed",
              "sleeping", "act_walking_ep_0", "act_still_ep_0")
+
 sleep <- subset(x = dat, select = sel_var)
 
 ## descriptive stats ---------------------------------------------------------

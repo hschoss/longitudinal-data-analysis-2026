@@ -16,9 +16,9 @@ this is our structure
 | `02-research-questions.md` | Research questions | Select at least four variables and develop a research question based on them. |
 | `03-literature-research.md` | Literature review | Find and review studies that address similar or related research questions. |
 | `04-theory.md` | Theory and analysis plan | Explain the theoretical background and outline the planned analysis and statistical model. |
-| `05-descriptive-analysis.md`, `05-analysis-1.R` | Descriptive analysis | Summarize key features of the data to help readers understand the dataset. |
-| `06-observed-variable-analysis.md`, `06-analysis-2.R` | Observed-variable analysis | Specify a multilevel model using one outcome variable or a composite created from several items. |
-| `07-latent-variable-analysis.md`, `07-analysis-3.R` | Latent-variable analysis | Extend the analysis by specifying a latent-variable model with one factor and at least two indicators. |
+| `05-descriptive-analysis.R` | Descriptive analysis | Summarize key features of the data to help readers understand the dataset. |
+| `06-observed-variable-analysis.R` | Observed-variable analysis | Specify a multilevel model using one outcome variable or a composite created from several items. |
+| `07-latent-variable-analysis.R` | Latent-variable analysis | Extend the analysis by specifying a latent-variable model with one factor and at least two indicators. |
 | `08-methods.md` | Methods | Describe the methods used, drawing on relevant literature where appropriate. |
 | `09-results.md` | Results | Report the findings in enough detail to support your interpretation. |
 | `10-discussion.md` | Discussion | Return to the research question, interpret the results in context, and critically discuss causal and philosophical considerations. |
