@@ -1,321 +1,122 @@
 # 06-observed-variables-analysis.R
-# author: hannes, mina
-# date: 2026-12-07 15:11
+# author: mina, hannes
+# last edited: 2026-12-17 15:48
 
-# Load packages
-library(tidyverse)
-library(knitr)
-
-## data cleaning -------------------------------------------------------------
-
+# install.packages("lme4")
+library(lme4)
 setwd("/home/hannes/nc/qds/ps05-longitudinal-data-analysis/project")
 dat <- read.delim("data/0005_wang_ts.tsv", header = TRUE, sep = "\t")
 dat$date <- as.Date(dat$date, format = "%Y-%m-%d")
 
-# mina's selection
-sel_var <- c("id", "date", "sleep_duration", "stressed", "depressed",
-             "sleeping", "act_walking_ep_0", "act_still_ep_0")
-sleep <- subset(x = dat, select = sel_var)
+sleep <- setNames(
+  subset(dat, select = c("id", "date", "sleep_duration",
+                         "act_on_foot_ep_0", "light_mean_ep_0",
+                         "stressed", "depressed")),
+  c("id", "date", "sleep_duration", "foot", "light", "stressed", "depressed")
+)
 
-## descriptive stats ---------------------------------------------------------
+sleep <- subset(dat, select = c("id", "date", "sleep_duration",
+                                "act_on_foot_ep_0", "light_mean_ep_0",
+                                "stressed", "depressed"))
 
-# number of participants
-length(unique(sleep$id))
+names(sleep) <- c("id", "date", "sleep_duration", 
+                  "foot", "light", "stressed", "depressed")
 
-# number of observations
+dat <- sleep
+dat[c("sleep_duration", "foot", "light", "stressed", "depressed")] <- lapply(
+  sleep[c("sleep_duration", "foot", "light", "stressed", "depressed")],
+  function(x) as.numeric(scale(x))
+)
+
+
+# We aim to predict sleep duration from activity while on foot, mean light
+# exposure during sleep, and self-reported stress and depression scores (each
+# rated from 0 to 3).
+# sleep_duration ~ foot + light + stressed + depressed
+
+
+## hierarchical data structure -----------------------------------------------
+
+# the following levels can be distinguished:
+# level 1 (within level): time points 
 nrow(sleep)
+# [1] 5853
 
-# Missing values
-colSums(is.na(dat))
-
-# Number of participants
-length(unique(dat$id))
-
-# Number of observations per participant
-table(dat$id)
-
-# Missing values per variable
-colSums(is.na(dat))
-
-# date span in weeks
-date_range <- range(sleep$date, na.rm = TRUE)
-as.numeric(difftime(date_range[2], date_range[1], units = "weeks")) |> round()
-
-# correlation matrix
-vars <- sleep[, c("stressed", "sleeping", "depressed")]
-cor(vars, use = "pairwise.complete.obs")
+# level 2 (between level): individuals
+length(unique(sleep$id))
+# [1] 60
 
 
-## some plots ----------------------------------------------------------------
+## suitability check ---------------------------------------------------------
 
-avg_sleep <- aggregate(sleep_duration ~ date, sleep, mean, na.rm = TRUE)
-plot(avg_sleep$date, avg_sleep$sleep_duration, type = "l", xlab = "Date",
-     ylab = "Average sleep duration", main = "Average sleep duration over time")
+# evaluation with the intraclass correlation (ICC)
+# assumed model: Y_it = mu + u_i + e_it
+# observed_score = average + person_specific + timepoint_person_specific
 
-avg_stress <- aggregate(stressed ~ date, sleep, FUN = mean, na.rm = TRUE)
-avg_depressed <- aggregate(depressed ~ date, sleep, FUN = mean, na.rm = TRUE)
+m0 <- lmer(sleep_duration ~ 1 + (1|id), dat, REML = TRUE)
+summary(m0)
+v0 <- as.data.frame(VarCorr(m0))$vcov
+icc0 <- v0[1]/sum(v0)
+# [1] 0.3876811
 
-plot(avg_stress$date, avg_stress$stressed,type = "l",
-     xlab = "Date", ylab = "Daily avg", main = "avg stress and depression")
-
-lines(avg_depressed$date, avg_depressed$depressed, col = "blue")
-legend("topright", legend = c("Stress", "Depression"),
-       col = c("red", "blue"), lty = 1)
-
-
-# sleep duration vs. stress
-plot(jitter(sleep$stressed), sleep$sleep_duration,
-     xlab = "Stress score",
-     ylab = "Sleep duration",
-     main = "Sleep duration vs. stress",
-     pch = 16,
-     col = rgb(0, 0, 0, 0.25))
-
-abline(lm(sleep_duration ~ stressed, data = sleep),
-       col = "blue",
-       lwd = 2)
+# There is 38.8%  of the observed variance is due to stable differences
+# between persons. That is why the observations are not independent and an MLM
+# should be used for data analysis.
 
 
-# Daily average sleep duration
-daily <- aggregate(sleep_duration ~ date, data = sleep,
-                   FUN = mean, na.rm = TRUE)
-daily <- daily[order(daily$date), ]
+## random intercept model ----------------------------------------------------
 
-# Complete the daily date sequence
-all_dates <- seq(min(daily$date), max(daily$date), by = "day")
-y <- rep(NA_real_, length(all_dates))
-y[match(daily$date, all_dates)] <- daily$sleep_duration
+# Level 1: Within-person model
+# Level 2: Random intercept (subject-specific baseline)
+#
+# Y_it = beta_0i + beta_1*stress_WP + beta_2*depression_WP +
+#        beta_3*foot_WP + beta_4*light_WP + epsilon_it
+#
+# beta_0i = gamma_00 + u_0i
+# u_0i ~ N(0, sigma^2_u0)
+# epsilon_it ~ N(0, sigma^2_epsilon)
+#
+# Fixed effects: gamma_00, gamma_10, gamma_20, gamma_30, gamma_40
+# Random effect: Var(u_0i)
+# Residual variance: Var(epsilon_it)
+#
+# All predictor slopes are fixed across subjects.
 
-# daily time series
-sleep_ts <- stats::ts(y, frequency = 7)
+m1 <- lmer(sleep_duration ~ stressed + depressed + foot + light + (1 | id),
+  data = dat, REML = TRUE)
 
-plot(sleep_ts,
-     xlab = "Time (years)",
-     ylab = "Mean sleep duration",
-     main = "Daily mean sleep duration")
-
-ma7 <- stats::filter(sleep_ts, filter = rep(1 / 7, 7), sides = 2)
-lines(ma7, col = "red", lwd = 2)
-
-legend("topright",
-       legend = c("Daily mean", "7-day moving average"),
-       col = c("black", "red"),
-       lty = 1,
-       lwd = c(1, 2))
+summary(m1)
+VarCorr(m1)
 
 
-## weird observations --------------------------------------------------------
-
-walk <- grep("^act_walking", names(dat), value = TRUE)
-
-dat[walk] |> colSums()
-# act_walking_ep_0 act_walking_ep_1 act_walking_ep_2 act_walking_ep_3
-#                0                0                0                0
-# act_walking_ep_4
-#                0
-
-# There are data points in in these columns?? 
-
-##MİNA
-
-
-# Select variables for additional descriptive analysis
-
-selected_data <- sleep %>%
-  select(
-    id,
-    date,
-    sleep_duration,
-    sleeping,
-    stressed,
-    depressed,
-    act_still_ep_0
-  ) %>%
-  mutate(
-    still_hours = act_still_ep_0 / 3600
-  )
-
-# Check selected variables
-glimpse(selected_data)
-
-# Number of observations and variables
-dim(selected_data)
-
-
-# Continuous variables
-continuous_vars <- c(
-  "sleep_duration",
-  "still_hours"
-)
-
-# Ordinal variables
-ordinal_vars <- c(
-  "sleeping",
-  "stressed",
-  "depressed"
-)
-
-
-# Calculate descriptive statistics
-descriptive_table <- selected_data %>%
-  summarise(
-    across(
-      all_of(c(continuous_vars, ordinal_vars)),
-      list(
-        N = ~sum(!is.na(.)),
-        Missing = ~sum(is.na(.)),
-        Mean = ~mean(., na.rm = TRUE),
-        SD = ~sd(., na.rm = TRUE),
-        Median = ~median(., na.rm = TRUE),
-        Min = ~min(., na.rm = TRUE),
-        Q1 = ~quantile(., 0.25, na.rm = TRUE),
-        Q3 = ~quantile(., 0.75, na.rm = TRUE),
-        Max = ~max(., na.rm = TRUE)
-      ),
-      .names = "{.col}_{.fn}"
-    )
-  )
-
-# Convert to readable format
-descriptive_table <- descriptive_table %>%
-  pivot_longer(
-    cols = everything(),
-    names_to = c("Variable", ".value"),
-    names_pattern = "(.+)_(N|Missing|Mean|SD|Median|Min|Q1|Q3|Max)"
-  )
-
-# Display descriptive statistics table
-kable(
-  descriptive_table,
-  digits = 2,
-  caption = "Table 1. Descriptive Statistics of Selected Variables"
-)
-
-
-## distribution of continuous variables -------------------------------------
-
-continuous_long <- selected_data %>%
-  select(
-    sleep_duration,
-    still_hours
-  ) %>%
-  pivot_longer(
-    cols = everything(),
-    names_to = "Variable",
-    values_to = "Value"
-  ) %>%
-  mutate(
-    Variable = recode(
-      Variable,
-      sleep_duration = "Sleep Duration",
-      still_hours = "Still Activity"
-    )
-  ) %>%
-  filter(!is.na(Value))
-
-# Histograms
-ggplot(continuous_long, aes(x = Value)) +
-  geom_histogram(
-    bins = 30,
-    fill = "steelblue",
-    color = "white",
-    alpha = 0.85
-  ) +
-  facet_wrap(
-    ~Variable,
-    scales = "free",
-    ncol = 1
-  ) +
-  labs(
-    title = "Distribution of Sleep Duration and Daily Activity",
-    subtitle = "Daily observations across participants",
-    x = "Duration (Hours per Day)",
-    y = "Frequency (Number of Observations)"
-  ) +
-  scale_x_continuous(
-    breaks = scales::pretty_breaks(n = 6)
-  ) +
-  theme_minimal(base_size = 12) +
-  theme(
-    plot.title = element_text(face = "bold", size = 14),
-    plot.subtitle = element_text(size = 11),
-    strip.text = element_text(face = "bold", size = 12),
-    axis.title = element_text(face = "bold"),
-    panel.grid.minor = element_blank(),
-    panel.spacing = unit(1.5, "lines")
-  )
-
-
-## distribution of ordinal variables ----------------------------------------
-
-ordinal_long <- selected_data %>%
-  select(all_of(ordinal_vars)) %>%
-  pivot_longer(
-    cols = everything(),
-    names_to = "Variable",
-    values_to = "Score"
-  ) %>%
-  filter(!is.na(Score)) %>%
-  mutate(
-    Variable = recode(
-      Variable,
-      sleeping = "Perceived Sleep Quality",
-      stressed = "Perceived Stress",
-      depressed = "Depressive Mood"
-    ),
-    Score = factor(Score, levels = 0:3)
-  )
-
-# Bar plots
-ggplot(ordinal_long, aes(x = Score)) +
-  geom_bar(
-    fill = "steelblue",
-    color = "white",
-    width = 0.7
-  ) +
-  facet_wrap(
-    ~Variable,
-    ncol = 1
-  ) +
-  labs(
-    title = "Distribution of Psychological Variables",
-    x = "Response Category",
-    y = "Frequency"
-  ) +
-  theme_minimal(base_size = 12) +
-  theme(
-    plot.title = element_text(face = "bold"),
-    strip.text = element_text(face = "bold")
-  )
-
-
-## boxplots of continuous variables -----------------------------------------
-
-ggplot(
-  continuous_long,
-  aes(x = Variable, y = Value)
-) +
-  geom_boxplot(
-    fill = "lightblue",
-    color = "darkblue",
-    outlier.color = "red",
-    outlier.alpha = 0.4
-  ) +
-  facet_wrap(
-    ~Variable,
-    scales = "free",
-    ncol = 1
-  ) +
-  labs(
-    title = "Boxplots of Sleep Duration and Daily Activity",
-    x = NULL,
-    y = "Duration (hours)"
-  ) +
-  theme_minimal(base_size = 12) +
-  theme(
-    plot.title = element_text(face = "bold"),
-    axis.text.x = element_blank()
-  )
+## random intercept and random slope model -----------------------------------
 
 
 
+
+You should try to use the strategy discussed during the lecture to identify a
+model with an appropriate fixed and random effects structure.
+
+
+## fixed effects model -------------------------------------------------------
+
+
+
+## random effects model ------------------------------------------------------
+
+# y_it = b0_i + eps_it
+# b0_i = ga00 + u0_i
+# -> y_it = ga00 + u0_i + eps_it
+
+
+
+## optimal model -------------------------------------------------------------
+
+
+# The analysis should not be limited to a single model: it should compare
+# models with different mean and random effects structure to obtain an optimal
+# model for prediction.
+
+
+# You should document how you proceeded and present tests you used, as well as
+# an interpretation of the results.

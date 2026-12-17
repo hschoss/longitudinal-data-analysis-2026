@@ -84,12 +84,18 @@ hist(a$act_still_ep_0, breaks = 100)
 # what is the difference between on foot and walking?
 # foot includes both walking and running, but both of them are zero.
 
+hist(sleep$act_on_foot_ep_0, breaks = 100)(, xlim = c(0, 10000))
+
+
 a <- aggregate(act_on_foot_ep_0 ~ id, sleep, mean)
 b <- aggregate(act_on_foot_ep_0 ~ id, sleep, mean)
 c <- merge(a, b, by = "id")
 
 points(act_on_foot_ep_0 ~ index, c, type = "l", col = "red")
 
+
+# are we loosing information if we take the *ep_0 format instead of taking the
+# different times of the day into account?
 
 
 ## variables for the model ---------------------------------------------------
@@ -111,16 +117,19 @@ points(act_on_foot_ep_0 ~ index, c, type = "l", col = "red")
 # depressed
 
 
+sleep <- subset(x = dat, select = c("id", "date", "sleep_duration",
+                                    "act_on_foot_ep_0", "light_mean_ep_0",
+                                    "stressed", "depressed"))
 
+"sleeping", "act_walking_ep_0",
 
-sleep <- c("id", "date", "sleep_duration", "stressed", "depressed",
-             "sleeping", "act_walking_ep_0", "light_mean_ep_0",
-             "act_still_ep_0", 
+)
+
+sleep <- c(                           "act_still_ep_0", 
              "act_still_ep_1", 
              "act_still_ep_2", 
              "act_still_ep_3", 
              "act_still_ep_4",
-             "act_on_foot_ep_0",
              "act_on_foot_ep_1",
              "act_on_foot_ep_2",
              "act_on_foot_ep_3",
