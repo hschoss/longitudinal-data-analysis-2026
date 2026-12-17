@@ -2,32 +2,22 @@
 # author: mina, hannes
 # last edited: 2026-12-17 15:48
 
+
 # install.packages("lme4")
 library(lme4)
 setwd("/home/hannes/nc/qds/ps05-longitudinal-data-analysis/project")
 dat <- read.delim("data/0005_wang_ts.tsv", header = TRUE, sep = "\t")
 dat$date <- as.Date(dat$date, format = "%Y-%m-%d")
 
-sleep <- setNames(
-  subset(dat, select = c("id", "date", "sleep_duration",
-                         "act_on_foot_ep_0", "light_mean_ep_0",
-                         "stressed", "depressed")),
-  c("id", "date", "sleep_duration", "foot", "light", "stressed", "depressed")
-)
+cols <- c("sleep_duration", "sleeping", "act_on_foot_ep_0",
+          "light_mean_ep_0", "stressed", "depressed")
+sleep <- dat[c("id", "date", cols)]
+names(sleep)[match("act_on_foot_ep_0", names(sleep))] <- "foot"
+names(sleep)[match("light_mean_ep_0", names(sleep))] <- "light"
 
-sleep <- subset(dat, select = c("id", "date", "sleep_duration",
-                                "act_on_foot_ep_0", "light_mean_ep_0",
-                                "stressed", "depressed"))
-
-names(sleep) <- c("id", "date", "sleep_duration", 
-                  "foot", "light", "stressed", "depressed")
-
-dat <- sleep
-dat[c("sleep_duration", "foot", "light", "stressed", "depressed")] <- lapply(
-  sleep[c("sleep_duration", "foot", "light", "stressed", "depressed")],
-  function(x) as.numeric(scale(x))
-)
-
+scale_cols <- c("sleep_duration", "sleeping", "foot", "light",
+                "stressed", "depressed")
+sleep[scale_cols] <- lapply(sleep[scale_cols], function(x) as.numeric(scale(x)))
 
 # We aim to predict sleep duration from activity while on foot, mean light
 # exposure during sleep, and self-reported stress and depression scores (each
@@ -91,11 +81,31 @@ VarCorr(m1)
 
 ## random intercept and random slope model -----------------------------------
 
+# Create time variable
+dat$time <- ave(dat$date, dat$id,
+                FUN = function(x) as.numeric(x - min(x)))
 
+# Level 1: Within-person model
+# Level 2: Random intercept and random slope
+#
+# Y_it = beta_0i + beta_1i*time_it + epsilon_it
+#
+# beta_0i = gamma_00 + u_0i
+# beta_1i = gamma_10 + u_1i
+#
+# u_i = (u_0i, u_1i)' ~ MVN(0, Sigma_u)
+# Sigma_u contains Var(u_0i), Var(u_1i), Cov(u_0i, u_1i)
+# epsilon_it ~ N(0, sigma^2_epsilon)
+#
+# Fixed effects: gamma_00, gamma_10
+# Random effects: Var(u_0i), Var(u_1i), Cov(u_0i, u_1i)
+# Residual variance: Var(epsilon_it)
 
+m2 <- lmer(sleep_duration ~ time + (1 + time | id),
+  data = dat, REML = TRUE)
 
-You should try to use the strategy discussed during the lecture to identify a
-model with an appropriate fixed and random effects structure.
+summary(m2)
+VarCorr(m2)
 
 
 ## fixed effects model -------------------------------------------------------
