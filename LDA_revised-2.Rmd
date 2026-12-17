@@ -1,0 +1,2066 @@
+---
+
+title: "Longitudinal Data Analysis: Sleep Duration and Quality"
+author: "Mina Nur Yildirim"
+output:
+  pdf_document:
+    toc: true
+    number_sections: true
+
+---
+
+# part 1: descriptive analysis and data preparation
+
+This part focuses on the descriptive analysis, data preparation, outlier detection, preliminary relationships between the study variables.
+
+# 1. load packages
+
+```{r load-packages, message=FALSE, warning=FALSE}
+# load required packages
+
+library(tidyverse)
+library(psych)
+library(knitr)
+library(lubridate)
+library(lme4)
+library(lmerTest)
+library(performance)
+library(ggplot2)
+```
+
+# 2. load dataset
+
+```{r load-dataset}
+
+# Define the dataset path
+
+data_path <- "/Users/minayildirim/Library/Mobile Documents/com~apple~CloudDocs/Tubingen/lessons/3rd semester /Longitudinal Data Analysis/datasets/0005_wang_ts.tsv"
+
+# Check if the dataset exists
+
+if (!file.exists(data_path)) {
+  stop("Dataset not found. Please check the file path.")
+}
+
+# Load the dataset
+
+dat <- read.delim(
+  data_path,
+  header = TRUE,
+  sep = "\t"
+)
+
+# Create a folder for saving plots
+
+plot_dir <- file.path(
+  dirname(normalizePath(data_path)),
+  "plots_revised"
+)
+
+if (!dir.exists(plot_dir)) {
+  dir.create(plot_dir, recursive = TRUE)
+}
+
+# load the dataset
+
+dat <- read.delim(
+  data_path,
+  header = TRUE,
+  sep = "\t"
+)
+
+# convert date variable
+
+dat$date <- as.Date(
+  dat$date,
+  format = "%Y-%m-%d"
+)
+
+# inspect the dataset
+
+head(dat, 5)
+
+###act_on_foot_ep_0
+```
+
+# 3. inspect original dataset
+
+```{r inspect-dataset}
+# inspect dataset dimensions
+
+dim(dat)
+
+# number of participants
+
+n_distinct(dat$id)
+
+# number of observations
+
+nrow(dat)
+
+
+
+```
+
+# 4. select relevant variables
+
+The analysis focuses on sleep, psychological states, and daily activity patterns. The selected variables include participant identification, date, sleep duration, subjective sleep quality, stress, depression, still activity, and light exposure.
+
+```{r select-variables}
+# define variables for the analysis
+
+sel_var <- c(
+  "id",
+  "date",
+  "sleep_duration",
+  "sleeping",
+  "stressed",
+  "depressed",
+  "act_on_foot_ep_0",
+  "light_mean_ep_0"
+)
+
+# select relevant variables and calculate still activity in hours
+
+selected_data_original <- dat %>%
+  select(all_of(sel_var)) %>%
+  mutate(
+    foot = act_on_foot_ep_0 / 3600
+  )
+
+# preserve the selected dataset before outlier removal
+
+selected_data <- selected_data_original
+
+# inspect selected variables
+
+glimpse(selected_data)
+
+dim(selected_data)
+```
+
+# 5. define variable groups
+
+The variables are divided into continuous and ordinal variables. The IQR method is applied only to continuous variables.
+
+```{r define-variable-groups}
+# continuous variables
+
+continuous_vars <- c(
+  "sleep_duration",
+  "foot",
+  "light_mean_ep_0" #name it light
+)
+
+# ordinal variables
+
+ordinal_vars <- c(
+  "sleeping",
+  "stressed",
+  "depressed"
+)
+
+# predictors considered for the multilevel model
+
+predictor_vars <- c(
+  "stressed",
+  "depressed",
+  "foot",
+  "light_mean_ep_0"
+)
+
+# inspect variable groups
+
+continuous_vars
+ordinal_vars
+predictor_vars
+```
+
+# 6. descriptive statistics before outlier removal
+
+Descriptive statistics are calculated before removing potential outliers. This provides an overview of the original distributions.
+
+```{r descriptive-before-outliers}
+# calculate descriptive statistics
+
+descriptive_before <- selected_data %>%
+  summarise(
+    across(
+      all_of(c(continuous_vars, ordinal_vars)),
+      list(
+        N = ~ sum(!is.na(.)),
+        Missing = ~ sum(is.na(.)),
+        Mean = ~ mean(., na.rm = TRUE),
+        SD = ~ sd(., na.rm = TRUE),
+        Median = ~ median(., na.rm = TRUE),
+        Min = ~ min(., na.rm = TRUE),
+        Q1 = ~ quantile(., 0.25, na.rm = TRUE),
+        Q3 = ~ quantile(., 0.75, na.rm = TRUE),
+        Max = ~ max(., na.rm = TRUE)
+      ),
+      .names = "{.col}_{.fn}"
+    )
+  ) %>%
+  pivot_longer(
+    cols = everything(),
+    names_to = c("Variable", ".value"),
+    names_pattern =
+      "(.+)_(N|Missing|Mean|SD|Median|Min|Q1|Q3|Max)"
+  )
+
+# display descriptive statistics
+
+knitr::kable(
+  descriptive_before,
+  digits = 2,
+  caption = "Descriptive Statistics"
+)
+```
+
+# 7. visualisation 
+
+## 7.1 histograms
+
+```{r histograms-before-outliers, fig.width=9, fig.height=10}
+# reshape continuous variables into long format
+
+continuous_long_before <- selected_data %>%
+  select(all_of(continuous_vars)) %>%
+  pivot_longer(
+    cols = everything(),
+    names_to = "Variable",
+    values_to = "Value"
+  ) %>%
+  mutate(
+    Variable = recode(
+      Variable,
+      sleep_duration = "Sleep Duration",
+      foot = "On foot Activity (hours)",
+      light_mean_ep_0 = "Light Exposure"
+    )
+  ) %>%
+  filter(!is.na(Value))
+
+# create histograms
+
+histogram_before <- ggplot(
+  continuous_long_before,
+  aes(x = Value)
+) +
+  geom_histogram(
+    bins = 30,
+    fill = "steelblue",
+    color = "white"
+  ) +
+  facet_wrap(
+    ~ Variable,
+    scales = "free",
+    ncol = 1
+  ) +
+  labs(
+    title = "Continuous Variables Before Outlier Removal",
+    x = "Value",
+    y = "Frequency"
+  ) +
+  theme_minimal(base_size = 12)
+
+histogram_before
+
+# save histogram
+
+ggsave(
+  filename = file.path(
+    plot_dir,
+    "01_histogram_before_outlier_removal.png"
+  ),
+  plot = histogram_before,
+  width = 9,
+  height = 10,
+  dpi = 300
+)
+```
+
+## 7.2 boxplots
+
+```{r boxplots-before-outliers, fig.width=9, fig.height=10}
+# create boxplots
+
+boxplot_before <- ggplot(
+  continuous_long_before,
+  aes(
+    x = Variable,
+    y = Value
+  )
+) +
+  geom_boxplot(
+    fill = "lightblue",
+    color = "darkblue",
+    outlier.color = "red",
+    outlier.alpha = 0.5
+  ) +
+  facet_wrap(
+    ~ Variable,
+    scales = "free",
+    ncol = 1
+  ) +
+  labs(
+    title = "Boxplots Before Outlier Removal",
+    x = NULL,
+    y = "Value"
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    axis.text.x = element_blank()
+  )
+
+boxplot_before
+
+# save boxplot
+
+ggsave(
+  filename = file.path(
+    plot_dir,
+    "02_boxplot_before_outlier_removal.png"
+  ),
+  plot = boxplot_before,
+  width = 9,
+  height = 10,
+  dpi = 300
+)
+```
+
+
+
+## 9.1 check cleaned dataset
+
+```{r check-cleaned-data}
+# inspect dimensions after outlier removal
+
+dim(selected_data)
+
+# number of participants
+
+n_distinct(selected_data$id)
+
+# observations per participant
+
+summary(
+  as.numeric(table(selected_data$id))
+)
+
+# check missing values
+
+colSums(is.na(selected_data))
+```
+
+
+# 10. frequency distributions of ordinal variables
+
+The frequency distributions of the ordinal variables are examined to understand the distribution of subjective sleep quality, stress, and depression scores.
+
+```{r ordinal-frequency}
+# calculate frequency distributions
+
+ordinal_frequency <- selected_data %>%
+  select(all_of(ordinal_vars)) %>%
+  pivot_longer(
+    cols = everything(),
+    names_to = "Variable",
+    values_to = "Score"
+  ) %>%
+  filter(!is.na(Score)) %>%
+  count(
+    Variable,
+    Score
+  ) %>%
+  group_by(Variable) %>%
+  mutate(
+    Percentage = n / sum(n) * 100
+  ) %>%
+  ungroup()
+
+# display frequency distributions
+
+knitr::kable(
+  ordinal_frequency,
+  digits = 2,
+  caption = "Frequency Distribution of Ordinal Variables"
+)
+```
+
+# 15. correlation analysis
+
+Spearman's rank correlation is used to examine the bivariate associations between the Sleep Duration Index and the explanatory variables. This method is appropriate for examining monotonic associations when variables include ordinal measurements.
+
+```{r correlation-analysis}
+# select variables for correlation analysis
+
+correlation_data <- selected_data %>%
+  select(
+    sleep_duration,
+    stressed,
+    depressed,
+    foot,
+    light_mean_ep_0
+  )
+
+# calculate Spearman correlation matrix
+
+correlation_matrix <- cor(
+  correlation_data,
+  method = "spearman",
+  use = "pairwise.complete.obs"
+)
+
+# display correlation matrix
+
+round(
+  correlation_matrix,
+  3
+)
+```
+
+# 16. psychological states over time
+
+The following analysis illustrates the average stress and depression scores over time.
+
+```{r psychological-states-over-time, fig.width=10, fig.height=6}
+# calculate daily mean psychological scores
+
+psychological_trends <- selected_data %>%
+  group_by(date) %>%
+  summarise(
+    mean_stress = mean(
+      stressed,
+      na.rm = TRUE
+    ),
+    mean_depression = mean(
+      depressed,
+      na.rm = TRUE
+    ),
+    .groups = "drop"
+  ) %>%
+  pivot_longer(
+    cols = c(
+      mean_stress,
+      mean_depression
+    ),
+    names_to = "Variable",
+    values_to = "Mean_Score"
+  ) %>%
+  mutate(
+    Variable = recode(
+      Variable,
+      mean_stress = "Stress",
+      mean_depression = "Depression"
+    ),
+    Mean_Score = ifelse(
+      is.finite(Mean_Score),
+      Mean_Score,
+      NA_real_
+    )
+  )
+
+# create plot
+
+psychological_plot <- ggplot(
+  psychological_trends,
+  aes(
+    x = date,
+    y = Mean_Score,
+    color = Variable
+  )
+) +
+  geom_line(
+    linewidth = 0.8,
+    na.rm = TRUE
+  ) +
+  geom_point(
+    size = 1.2,
+    na.rm = TRUE
+  ) +
+  labs(
+    title = "Psychological States Over Time",
+    x = "Date",
+    y = "Average Score",
+    color = "Variable"
+  ) +
+  scale_y_continuous(
+    limits = c(0, 3)
+  ) +
+  theme_minimal()
+
+psychological_plot
+
+# save plot
+
+ggsave(
+  filename = file.path(
+    plot_dir,
+    "08_psychological_states_over_time.png"
+  ),
+  plot = psychological_plot,
+  width = 10,
+  height = 6,
+  dpi = 300
+)
+```
+
+# 17. sleep duration and predictors
+
+The following plots illustrate the bivariate relationships between sleep duration and each explanatory variable.
+
+## 17.1 sleep duration and stress
+
+```{r sleep-vs-stress, fig.width=8, fig.height=6}
+# plot sleep duration against stress
+
+sleep_stress_plot <- ggplot(
+  selected_data,
+  aes(
+    x = stressed,
+    y = sleep_duration
+  )
+) +
+  geom_jitter(
+    width = 0.15,
+    height = 0,
+    alpha = 0.25
+  ) +
+  geom_smooth(
+    method = "lm",
+    se = TRUE,
+    color = "blue"
+  ) +
+  labs(
+    title = "Sleep Duration versus Stress",
+    x = "Stress Score",
+    y = "Sleep Duration Score"
+  ) +
+  theme_minimal()
+
+sleep_stress_plot
+
+# save plot
+
+ggsave(
+  filename = file.path(
+    plot_dir,
+    "09_sleep_duration_vs_stress.png"
+  ),
+  plot = sleep_stress_plot,
+  width = 8,
+  height = 6,
+  dpi = 300
+)
+```
+
+## 17.2 sleep duration and depression
+
+```{r sleep-vs-depression, fig.width=8, fig.height=6}
+# plot sleep duration against depression
+
+sleep_depression_plot <- ggplot(
+  selected_data,
+  aes(
+    x = depressed,
+    y = sleep_duration
+  )
+) +
+  geom_jitter(
+    width = 0.15,
+    height = 0,
+    alpha = 0.25
+  ) +
+  geom_smooth(
+    method = "lm",
+    se = TRUE,
+    color = "blue"
+  ) +
+  labs(
+    title = "Sleep Duration versus Depression",
+    x = "Depression Score",
+    y = "Sleep Duration Score"
+  ) +
+  theme_minimal()
+
+sleep_depression_plot
+
+# save plot
+
+ggsave(
+  filename = file.path(
+    plot_dir,
+    "10_sleep_duration_vs_depression.png"
+  ),
+  plot = sleep_depression_plot,
+  width = 8,
+  height = 6,
+  dpi = 300
+)
+```
+
+## 17.3 sleep duration and on foot activity
+
+```{r sleep-vs-still-activity, fig.width=8, fig.height=6}
+# plot sleep duration against still activity
+
+sleep_still_plot <- ggplot(
+  selected_data,
+  aes(
+    x = foot,
+    y = sleep_duration
+  )
+) +
+  geom_point(
+    alpha = 0.25
+  ) +
+  geom_smooth(
+    method = "lm",
+    se = TRUE,
+    color = "blue"
+  ) +
+  labs(
+    title = "Sleep Duration versus Still Activity",
+    x = "Still Activity (hours)",
+    y = "Sleep Duration Score"
+  ) +
+  theme_minimal()
+
+sleep_still_plot
+
+# save plot
+
+ggsave(
+  filename = file.path(
+    plot_dir,
+    "11_sleep_duration_vs_still_activity.png"
+  ),
+  plot = sleep_still_plot,
+  width = 8,
+  height = 6,
+  dpi = 300
+)
+```
+
+## 17.4 sleep duration and light exposure
+
+```{r sleep-vs-light-exposure, fig.width=8, fig.height=6}
+# plot sleep duration against light exposure
+
+sleep_light_plot <- ggplot(
+  selected_data,
+  aes(
+    x = light_mean_ep_0,
+    y = sleep_duration
+  )
+) +
+  geom_point(
+    alpha = 0.25
+  ) +
+  geom_smooth(
+    method = "lm",
+    se = TRUE,
+    color = "blue"
+  ) +
+  labs(
+    title = "Sleep Duration versus Light Exposure",
+    x = "Light Exposure",
+    y = "Sleep Duration Score"
+  ) +
+  theme_minimal()
+
+sleep_light_plot
+
+# save plot
+
+ggsave(
+  filename = file.path(
+    plot_dir,
+    "12_sleep_duration_vs_light_exposure.png"
+  ),
+  plot = sleep_light_plot,
+  width = 8,
+  height = 6,
+  dpi = 300
+)
+```
+
+# 18. daily sleep duration time series
+
+The daily mean Sleep Duration Index is examined as a time series. A seven-day moving average is added to illustrate the broader trend.
+
+```{r daily-sleep-duration-time-series}
+# calculate daily mean sleep duration
+
+daily_sleep_duration <- selected_data %>%
+  group_by(date) %>%
+  summarise(
+    mean_sleep_duration = mean(
+      sleep_duration,
+      na.rm = TRUE
+    ),
+    .groups = "drop"
+  ) %>%
+  filter(is.finite(mean_sleep_duration)) %>%
+  arrange(date)
+
+# create a complete daily date sequence
+
+all_dates <- seq(
+  min(daily_sleep_duration$date),
+  max(daily_sleep_duration$date),
+  by = "day"
+)
+
+# create a vector containing daily observations
+
+y <- rep(
+  NA_real_,
+  length(all_dates)
+)
+
+y[
+  match(
+    daily_sleep_duration$date,
+    all_dates
+  )
+] <- daily_sleep_duration$mean_sleep_duration
+
+# create daily time series
+
+sleep_duration_ts <- stats::ts(
+  y,
+  frequency = 7
+)
+
+# calculate seven-day moving average
+
+ma7 <- stats::filter(
+  sleep_duration_ts,
+  filter = rep(1 / 7, 7),
+  sides = 2
+)
+
+# save the time-series plot
+
+png(
+  filename = file.path(
+    plot_dir,
+    "13_daily_sleep_duration_time_series.png"
+  ),
+  width = 1500,
+  height = 900,
+  res = 150
+)
+
+plot(
+  sleep_duration_ts,
+  xlab = "Time",
+  ylab = "Mean Sleep Duration Score",
+  main = "Daily Sleep Duration Index"
+)
+
+lines(
+  ma7,
+  col = "red",
+  lwd = 2
+)
+
+legend(
+  "topright",
+  legend = c(
+    "Daily mean",
+    "7-day moving average"
+  ),
+  col = c("black", "red"),
+  lty = 1,
+  lwd = c(1, 2)
+)
+
+dev.off()
+
+# confirm where the plots were saved
+
+message(
+  "All plots were saved in: ",
+  normalizePath(plot_dir)
+)
+```
+
+
+# Analysis 2: Sleep duration multilevel models
+
+The data have a two-level hierarchical structure, with 5,853 daily observations (Level 1) nested within 60 participants (Level 2). Sleep duration is the dependent variable. Level 1 includes standardized linear and quadratic time effects and the within-person components of stress, depression, on-foot activity, and light exposure. Level 2 includes the between-person components of these four predictors. Random intercepts and random linear time slopes are included to account for individual differences in expected sleep duration and temporal trajectories. This specification allows the model to distinguish daily within-person fluctuations from systematic between-person differences.
+
+```{r mlm-preparation}
+# Keep original calendar origin even when observations are removed.
+origins <- selected_data_original %>% filter(!is.na(date), !is.na(id)) %>%
+  group_by(id) %>% summarise(origin = min(date), .groups = "drop")
+model_data <- selected_data %>% left_join(origins, by = "id") %>%
+  mutate(time_days = as.numeric(date - origin), id = factor(id)) %>%
+  select(id, date, time_days, sleep_duration, all_of(predictor_vars)) %>%
+  drop_na() %>% arrange(id, date)
+stopifnot(!anyDuplicated(model_data[c("id", "date")]))
+model_data <- model_data %>% group_by(id) %>%
+  mutate(across(all_of(predictor_vars), list(pm = mean, wp = ~ .x - mean(.x)))) %>% ungroup()
+for (v in predictor_vars) {
+  pm <- paste0(v, "_pm")
+  model_data[[paste0(v, "_bp")]] <- model_data[[pm]] -
+    mean(model_data[[pm]][!duplicated(model_data$id)])
+}
+print(dim(model_data)); print(n_distinct(model_data$id))
+print(psych::describe(model_data[c("sleep_duration", predictor_vars)]))
+```
+
+The data were prepared for multilevel modelling by calculating the number of days since each participant's first measurement, removing incomplete observations, and checking for duplicate records. To distinguish within-person and between-person effects, each time-varying predictor was decomposed into two components using person-mean centering and grand-mean centering of person-specific means. The dependent variable, sleep duration, was retained in its original measurement scale.
+
+- 5853 observations: Level 1 sample size 
+- 60 participants: Level 2 sample size 
+
+
+```{r mlm-trajectories}
+ggplot(model_data, aes(time_days, sleep_duration, group = id)) +
+  geom_line(alpha = .15) + theme_minimal()
+```
+The spaghetti plot illustrates individual trajectories of sleep duration over time for 60 participants. Substantial within-person fluctuations and between-person differences can be observed. Although no clear overall temporal trend is visually apparent, the considerable overlap between individual trajectories makes it difficult to identify systematic patterns. These observations motivate the use of multilevel models to account for individual differences and repeated measurements.
+
+```{r mlm-null}
+model_null <- lmer(sleep_duration ~ 1 + (1|id), model_data, REML=TRUE)
+summary(model_null)
+v0 <- as.data.frame(VarCorr(model_null))$vcov
+icc_null <- v0[1]/sum(v0)
+print(icc_null)
+null_ml <- update(model_null, REML=FALSE)
+no_random <- lm(sleep_duration ~ 1, model_data)
+LR0 <- max(0, 2 * as.numeric(logLik(null_ml)-logLik(no_random)))
+p_random_intercept <- if (LR0 == 0) 1 else .5*pchisq(LR0,1,lower.tail=FALSE)
+print(p_random_intercept)
+```
+Level 1:
+\[
+Y_{it}=\beta_{0i}+\epsilon_{it}
+\]
+
+Level 2:
+\[
+\beta_{0i}=\gamma_{00}+u_{0i}
+\]
+
+Combined model:
+\[
+Y_{it}=\gamma_{00}+u_{0i}+\epsilon_{it}
+\]
+
+
+$$
+\text{Sleep Duration}_{it}
+=9.4592+u_{0i}+\epsilon_{it}
+$$
+
+\[
+H_0:\sigma_{u_0}^2=0
+\]
+\[
+H_1:\sigma_{u_0}^2>0
+\]
+
+
+An unconditional random intercept model was estimated to examine the variance decomposition of sleep duration. The analysis included 5,853 observations from 60 participants. The estimated overall mean sleep duration was 9.46 hours (SE = 0.31). The between-person variance was 5.498, while the within-person variance was 8.683, resulting in an intraclass correlation coefficient (ICC) of 0.388.
+\[
+ICC=\frac{\sigma_{u_0}^2}
+{\sigma_{u_0}^2+\sigma_\epsilon^2}
+\]
+
+\[
+ICC=\frac{5.498}{5.498+8.683}
+=\boxed{0.3877}
+\]
+
+This indicates that approximately 38.8% of the total variance in sleep duration was attributable to between-person differences, whereas 61.2% was attributable to within-person fluctuations. The boundary-corrected likelihood ratio test indicated that including a random intercept significantly improved model fit compared to an ordinary linear model (p < .001), supporting the use of multilevel modelling to account for the hierarchical structure of the data.
+
+
+```{r mlm-model-comparison}
+
+# Identify the original starting date for each participant.
+# Preserve the original time structure after data cleaning.
+
+origins <- selected_data_original %>%
+  filter(!is.na(date), !is.na(id)) %>%
+  group_by(id) %>%
+  summarise(
+    origin = min(date),
+    .groups = "drop"
+  )
+
+# Prepare the dataset for multilevel modelling.
+
+model_data <- selected_data %>%
+  left_join(origins, by = "id") %>%
+  mutate(
+    time_days = as.numeric(date - origin),
+    id = factor(id)
+  ) %>%
+  select(
+    id,
+    date,
+    time_days,
+    sleep_duration,
+    all_of(predictor_vars)
+  ) %>%
+  drop_na() %>%
+  arrange(id, date)
+
+# Ensure that each participant has only one observation per date.
+
+stopifnot(
+  !anyDuplicated(model_data[c("id", "date")])
+)
+
+# Standardize time using Z-score transformation.
+# The standardized time variable has mean 0 and SD 1.
+# Retain time_days for subsequent temporal analyses.
+
+model_data <- model_data %>%
+  mutate(
+    time_z = as.numeric(scale(time_days))
+  )
+
+# Calculate person means and within-person deviations.
+
+model_data <- model_data %>%
+  group_by(id) %>%
+  mutate(
+    across(
+      all_of(predictor_vars),
+      list(
+        pm = mean,
+        wp = ~ .x - mean(.x)
+      )
+    )
+  ) %>%
+  ungroup()
+
+# Calculate between-person centered predictors.
+# Give equal weight to each participant when calculating
+# the grand mean.
+
+for (v in predictor_vars) {
+
+  pm <- paste0(v, "_pm")
+
+  model_data[[paste0(v, "_bp")]] <-
+    model_data[[pm]] -
+    mean(model_data[[pm]][!duplicated(model_data$id)])
+
+}
+
+# Scale within-person and between-person predictors.
+# Use the same original predictor SD for both components
+# to preserve their decomposition and comparability.
+
+for (v in predictor_vars) {
+
+  predictor_sd <- sd(model_data[[v]])
+
+  # Check that the predictor has non-zero variance.
+
+  stopifnot(
+    is.finite(predictor_sd),
+    predictor_sd > 0
+  )
+
+  wp <- paste0(v, "_wp")
+  bp <- paste0(v, "_bp")
+
+  model_data[[paste0(wp, "_z")]] <-
+    model_data[[wp]] / predictor_sd
+
+  model_data[[paste0(bp, "_z")]] <-
+    model_data[[bp]] / predictor_sd
+
+}
+
+# Define standardized predictor names.
+
+terms_wp <- paste0(predictor_vars, "_wp_z")
+terms_bp <- paste0(predictor_vars, "_bp_z")
+
+# Report the dimensions of the analytical dataset.
+
+print(dim(model_data))
+
+# Report the number of participants.
+
+print(n_distinct(model_data$id))
+
+# Report descriptive statistics for original variables.
+
+print(
+  psych::describe(
+    model_data[c("sleep_duration", predictor_vars)]
+  )
+)
+
+# Report descriptive statistics for scaled variables.
+
+print(
+  psych::describe(
+    model_data[c("time_z", terms_wp, terms_bp)]
+  )
+)
+# ============================================================
+# 1. DEFINE FIXED EFFECTS
+# ============================================================
+
+# Include standardized time and scaled within-person
+# and between-person predictors.
+
+terms_wp <- paste0(predictor_vars, "_wp_z")
+terms_bp <- paste0(predictor_vars, "_bp_z")
+
+fixed_rhs <- paste(
+  c("time_z", terms_wp, terms_bp),
+  collapse = " + "
+)
+
+
+# ============================================================
+# 2. DEFINE MODEL FITTING FUNCTION
+# ============================================================
+
+# Increase the maximum number of function evaluations
+# to facilitate numerical convergence.
+
+fit_model <- function(rhs, random, reml = TRUE) {
+
+  lmer(
+    as.formula(
+      paste("sleep_duration ~", rhs, "+", random)
+    ),
+    data = model_data,
+    REML = reml,
+    control = lmerControl(
+      optimizer = "bobyqa",
+      optCtrl = list(maxfun = 200000)
+    )
+  )
+
+}
+
+# Check convergence and singularity.
+
+check_model <- function(model) {
+
+  opt_code <- model@optinfo$conv$opt
+
+  optimizer_ok <- is.null(opt_code) ||
+    all(opt_code == 0)
+
+  optimizer_ok &&
+    is.null(model@optinfo$conv$lme4$messages) &&
+    !isSingular(model)
+
+}
+
+
+# ============================================================
+# 3. COMPARE RANDOM-EFFECTS STRUCTURES USING REML
+# ============================================================
+
+# Random intercept model.
+
+ri <- fit_model(
+  fixed_rhs,
+  "(1 | id)"
+)
+
+# Uncorrelated random intercept and slope model.
+
+rs_unc <- fit_model(
+  fixed_rhs,
+  "(1 + time_z || id)"
+)
+
+# Correlated random intercept and slope model.
+
+rs_cor <- fit_model(
+  fixed_rhs,
+  "(1 + time_z | id)"
+)
+
+# Report convergence messages.
+
+random_models <- list(
+  RI = ri,
+  RS_uncorrelated = rs_unc,
+  RS_correlated = rs_cor
+)
+
+print(
+  lapply(
+    random_models,
+    function(m) m@optinfo$conv$lme4$messages
+  )
+)
+
+# Report singularity and convergence checks.
+
+print(sapply(random_models, isSingular))
+print(sapply(random_models, check_model))
+
+
+# ============================================================
+# 4. LIKELIHOOD RATIO TESTS
+# ============================================================
+
+# Calculate likelihood ratio statistics.
+
+lrt <- function(a, b) {
+
+  max(
+    0,
+    2 * as.numeric(logLik(b) - logLik(a))
+  )
+
+}
+
+# Compare RI and correlated random slope models.
+# Use an asymptotic mixture chi-square distribution.
+
+LR <- lrt(ri, rs_cor)
+
+p_random_slope <- if (LR == 0) {
+
+  1
+
+} else {
+
+  0.5 * pchisq(LR, 1, lower.tail = FALSE) +
+    0.5 * pchisq(LR, 2, lower.tail = FALSE)
+
+}
+
+# Compare RI and uncorrelated random slope models.
+
+LRu <- lrt(ri, rs_unc)
+
+p_unc <- if (LRu == 0) {
+
+  1
+
+} else {
+
+  0.5 * pchisq(LRu, 1, lower.tail = FALSE)
+
+}
+
+# Test whether estimating the intercept-slope covariance
+# significantly improves model fit.
+
+p_cov <- pchisq(
+  lrt(rs_unc, rs_cor),
+  df = 1,
+  lower.tail = FALSE
+)
+
+# Report likelihood ratio tests and AIC.
+
+print(
+  c(
+    p_cor = p_random_slope,
+    p_unc = p_unc,
+    p_cov = p_cov
+  )
+)
+
+print(AIC(ri, rs_unc, rs_cor))
+
+
+# ============================================================
+# 5. SELECT RANDOM-EFFECTS STRUCTURE
+# ============================================================
+
+# Start with the random intercept model.
+
+random <- "(1 | id)"
+
+# Select the uncorrelated random slope model if supported
+# by the likelihood ratio test and diagnostic checks.
+
+if (
+  p_unc < 0.05 &&
+  check_model(ri) &&
+  check_model(rs_unc)
+) {
+
+  random <- "(1 + time_z || id)"
+
+}
+
+# Select the correlated random slope model if estimating
+# the covariance significantly improves model fit.
+
+if (
+  p_random_slope < 0.05 &&
+  p_cov < 0.05 &&
+  check_model(ri) &&
+  check_model(rs_unc) &&
+  check_model(rs_cor)
+) {
+
+  random <- "(1 + time_z | id)"
+
+}
+
+# Report the selected random-effects structure.
+
+print(random)
+
+# Flag unresolved convergence problems before interpretation.
+
+if (!all(sapply(random_models, check_model))) {
+
+  warning(
+    "Some random-effects models require further diagnostic checks.
+     Model selection should be considered provisional."
+  )
+
+}
+
+
+# ============================================================
+# 6. COMPARE FIXED-EFFECTS STRUCTURES USING ML
+# ============================================================
+
+# Time-only model.
+
+model_time_ml <- fit_model(
+  "time_z",
+  random,
+  reml = FALSE
+)
+
+# Full linear model.
+
+model_full <- fit_model(
+  fixed_rhs,
+  random,
+  reml = FALSE
+)
+
+# Full quadratic model.
+# Squared standardized time captures nonlinear changes.
+
+model_quad <- fit_model(
+  paste(fixed_rhs, "+ I(time_z^2)"),
+  random,
+  reml = FALSE
+)
+
+# Check convergence and singularity.
+
+fixed_models <- list(
+  Time_only = model_time_ml,
+  Full_linear = model_full,
+  Full_quadratic = model_quad
+)
+
+print(sapply(fixed_models, check_model))
+
+print(
+  lapply(
+    fixed_models,
+    function(m) m@optinfo$conv$lme4$messages
+  )
+)
+
+# Compare models using likelihood ratio tests and AIC.
+
+print(
+  anova(
+    model_time_ml,
+    model_full,
+    model_quad
+  )
+)
+
+print(
+  AIC(
+    model_time_ml,
+    model_full,
+    model_quad
+  )
+)
+
+# Full quadratic model using ML
+model_full_ml <- fit_model(
+  final_rhs,
+  random,
+  reml = FALSE
+)
+
+# Reduced model based on significant predictors
+reduced_rhs <- paste(
+  "time_z",
+  "I(time_z^2)",
+  "foot_wp_z",
+  "light_mean_ep_0_bp_z",
+  sep = " + "
+)
+
+model_reduced_ml <- fit_model(
+  reduced_rhs,
+  random,
+  reml = FALSE
+)
+
+# Compare nested models
+anova(model_reduced_ml, model_full_ml)
+
+# Compare information criteria
+AIC(model_reduced_ml, model_full_ml)
+BIC(model_reduced_ml, model_full_ml)
+
+# Inspect reduced model
+summary(model_reduced_ml)
+
+# Check convergence and singularity
+check_model(model_reduced_ml)
+
+# ============================================================
+# 7. SELECT THE FINAL TIME SPECIFICATION
+# ============================================================
+
+# Select quadratic time only if both models pass diagnostic
+# checks and quadratic time reduces AIC by more than 2 points.
+
+use_quadratic <-
+  check_model(model_full) &&
+  check_model(model_quad) &&
+  AIC(model_quad) < AIC(model_full) - 2
+
+if (use_quadratic) {
+
+  final_rhs <- paste(
+    fixed_rhs,
+    "+ I(time_z^2)"
+  )
+
+  time_rhs <- "time_z + I(time_z^2)"
+
+} else {
+
+  final_rhs <- fixed_rhs
+
+  time_rhs <- "time_z"
+
+}
+
+# Report the selected time specification.
+
+print(
+  if (use_quadratic) "Quadratic time" else "Linear time"
+)
+
+
+# ============================================================
+# 8. ESTIMATE FINAL MODEL USING REML
+# ============================================================
+
+model_final <- fit_model(
+  final_rhs,
+  random,
+  reml = TRUE
+)
+
+# Report the final model formula.
+
+print(formula(model_final))
+
+# Check convergence and singularity.
+
+print(check_model(model_final))
+print(model_final@optinfo$conv$lme4$messages)
+print(isSingular(model_final))
+
+# Report regression coefficients and variance components.
+
+summary(model_final)
+
+# Calculate 95% Wald confidence intervals.
+
+print(
+  confint(
+    model_final,
+    parm = "beta_",
+    method = "Wald"
+  )
+)
+
+
+# ============================================================
+# 9. CALCULATE MARGINAL AND CONDITIONAL R-SQUARED
+# ============================================================
+
+# Marginal R2: variance explained by fixed effects.
+# Conditional R2: variance explained by fixed and random effects.
+
+print(
+  performance::r2_nakagawa(model_final)
+)
+
+
+# ============================================================
+# 10. CALCULATE RESIDUAL VARIANCE REDUCTION
+# ============================================================
+
+# Fit a reference model with the same time specification
+# and random-effects structure but without substantive predictors.
+
+model_time_selected <- fit_model(
+  time_rhs,
+  random,
+  reml = TRUE
+)
+
+# Calculate proportional residual variance reduction.
+
+residual_variance_reduction <-
+  1 - sigma(model_final)^2 /
+  sigma(model_time_selected)^2
+
+print(
+  c(
+    residual_variance_reduction =
+      residual_variance_reduction
+  )
+)
+
+# Flag unresolved diagnostic problems in the final models.
+
+if (
+  !check_model(model_final) ||
+  !check_model(model_time_selected)
+) {
+
+  warning(
+    "Final estimates require further diagnostic checks."
+  )
+
+}
+```
+The final analysis includes 5,853 observations from 60 participants, with four substantive predictors: stress, depression, on-foot activity, and mean light exposure. Each predictor is decomposed into within-person (WP) and between-person (BP) components.
+
+The main findings are:
+- Higher daily on-foot activity is associated with shorter sleep duration at the within-person level.
+- Higher average light exposure is associated with shorter sleep duration at the between-person level.
+- Sleep duration follows a significant quadratic time trajectory.
+- Stress and depression are not statistically significant predictors at either level after controlling for the other variables.
+- Participants differ substantially in their average sleep duration and temporal trajectories.
+
+Participants slept approximately 9.01 hours per day on average. Average recorded on-foot activity was approximately 31 minutes per day.
+
+Level 1: Within-person hypotheses
+Hypothesis	Null hypothesis	Alternative hypothesis
+H1a: Stress	\(\beta_{Stress,WP}=0\)	\(\beta_{Stress,WP}\neq0\)
+H2a: Depression	\(\beta_{Depression,WP}=0\)	\(\beta_{Depression,WP}\neq0\)
+H3a: On-foot activity	\(\beta_{Foot,WP}=0\)	\(\beta_{Foot,WP}\neq0\)
+H4a: Light exposure	\(\beta_{Light,WP}=0\)	\(\beta_{Light,WP}\neq0\)
+
+Level 2: Between-person hypotheses
+Hypothesis	Null hypothesis	Alternative hypothesis
+H1b: Stress	\(\gamma_{01}=0\)	\(\gamma_{01}\neq0\)
+H2b: Depression	\(\gamma_{02}=0\)	\(\gamma_{02}\neq0\)
+H3b: On-foot activity	\(\gamma_{03}=0\)	\(\gamma_{03}\neq0\)
+H4b: Light exposure	\(\gamma_{04}=0\)	\(\gamma_{04}\neq0\)
+
+Temporal hypotheses
+H5: Linear time effect \[
+H_0:\gamma_{10}=0
+\]
+
+\[
+H_1:\gamma_{10}\neq0
+\]
+
+H6:Quadratic time effect
+
+\[
+H_0:\beta_{Time^2}=0
+\]
+
+\[
+H_1:\beta_{Time^2}\neq0
+\]
+
+Hypothesis	Estimate	p-value	Decision
+H1a: Stress (WP)	−0.024	.692	Fail to reject H₀
+H1b: Stress (BP)	−0.230	.763	Fail to reject H₀
+H2a: Depression (WP)	0.011	.853	Fail to reject H₀
+H2b: Depression (BP)	−0.309	.699	Fail to reject H₀
+H3a: On-foot activity (WP)	−0.406	<.001	Reject H₀
+H3b: On-foot activity (BP)	−0.306	.581	Fail to reject H₀
+H4a: Light exposure (WP)	0.044	.337	Fail to reject H₀
+H4b: Light exposure (BP)	−1.972	.011	Reject H₀
+H5: Linear time	−0.097	.456	Fail to reject H₀
+H6: Quadratic time	0.124	.007	Reject H₀
+
+### Selected Model
+
+Based on the model comparisons, a quadratic multilevel model with uncorrelated random intercepts and random linear time slopes was selected and refitted using REML.
+
+**Level 1 (Within-person model):**
+
+$$
+
+
+\begin{aligned}
+\text{Sleep Duration}_{it}={}&\beta_{0i}\\
+&+\beta_{1i}\text{Time}_{z,it}\\
+&+\beta_2(\text{Time}_{z,it})^2\\
+&+\beta_3\text{Foot}_{z,WP,it}\\
+&+\epsilon_{it}
+\end{aligned}
+
+
+$$
+
+
+**Level 2 (Between-person model):**
+
+$$
+
+\begin{aligned}
+\beta_{0i}&=\gamma_{00}+\gamma_{01}\text{Light}_{z,BP,i}+u_{0i}\\
+\beta_{1i}&=\gamma_{10}+u_{1i}\\
+\beta_2&=\gamma_{20}\\
+\beta_3&=\gamma_{30}
+\end{aligned}
+
+
+$$
+
+
+$$
+\beta_{1i} = \gamma_{10}+u_{1i}
+$$
+
+The model allows individual differences in baseline sleep duration and temporal trajectories while distinguishing within-person and between-person associations.
+
+Combined Model: 
+$$
+\begin{aligned}
+Sleep Duration_{it}={}&\gamma_{00}+\gamma_{10}Time_{it}\\
+&+\beta_2 Time_{it}^{2}\\
+&+\beta_3 Stress_{WP,it}\\
+&+\beta_4 Depression_{WP,it}\\
+&+\beta_5 Foot_{WP,it}\\
+&+\beta_6 Light_{WP,it}\\
+&+\gamma_{01}Stress_{BP,i}\\
+&+\gamma_{02}Depression_{BP,i}\\
+&+\gamma_{03}Foot_{BP,i}\\
+&+\gamma_{04}Light_{BP,i}\\
+&+u_{0i}+u_{1i}Time_{it}+\epsilon_{it}
+\end{aligned}
+
+so 
+\begin{aligned}
+SleepDuration_{it}={}&9.401\\
+&-0.097Time_{it}\\
+&+0.124Time_{it}^{2}\\
+&-0.024Stress_{WP,it}\\
+&+0.011Depression_{WP,it}\\
+&-0.406Foot_{WP,it}\\
+&+0.044Light_{WP,it}\\
+&-0.230Stress_{BP,i}\\
+&-0.309Depression_{BP,i}\\
+&-0.306Foot_{BP,i}\\
+&-1.972Light_{BP,i}\\
+&+u_{0i}+u_{1i}Time_{it}+\epsilon_{it}
+\end{aligned}
+
+
+$$
+Random-effects distribution
+$$
+
+\begin{pmatrix}
+u_{0i}\\
+u_{1i}
+\end{pmatrix}
+\sim N_2
+\left(
+\begin{pmatrix}
+0\\0
+\end{pmatrix},
+\begin{pmatrix}
+\sigma_{u_0}^2 & 0\\
+0 & \sigma_{u_1}^2
+\end{pmatrix}
+\right)
+ and 
+
+\begin{pmatrix}
+u_{0i}\\
+u_{1i}
+\end{pmatrix}
+\sim N_2
+\left(
+\begin{pmatrix}
+0\\0
+\end{pmatrix},
+\begin{pmatrix}
+4.975 & 0\\
+0 & 0.808
+\end{pmatrix}
+\right)
+, with \epsilon_{it}\sim N(0,7.928)
+
+
+$$
+
+```{r mlm-diagnostics}
+print(performance::check_collinearity(model_final))
+print(isSingular(model_final)); print(VarCorr(model_final))
+print(model_final@optinfo$conv$lme4$messages)
+par(mfrow=c(1,2)); qqnorm(resid(model_final)); qqline(resid(model_final))
+plot(fitted(model_final),resid(model_final)); abline(h=0,col="red")
+par(mfrow=c(1,1))
+for(v in names(ranef(model_final)$id)) { qqnorm(ranef(model_final)$id[[v]],main=v); qqline(ranef(model_final)$id[[v]]) }
+model_data$residuals <- residuals(model_final)
+resid_pairs <- model_data %>% group_by(id) %>% arrange(date,.by_group=TRUE) %>%
+  mutate(prev=lag(residuals), gap=as.numeric(date-lag(date))) %>% filter(gap==1) %>% ungroup()
+print(cor(resid_pairs$residuals,resid_pairs$prev,use="complete.obs"))
+ggplot(model_data,aes(time_days,residuals,group=id))+geom_line(alpha=.15)+geom_hline(yintercept=0)+theme_minimal()
+```
+
+
+### Model Diagnostics and Assumption Checking
+
+**Multicollinearity:** All VIF values ranged from 1.00 to 3.13, indicating no severe multicollinearity among the predictors.
+
+**Residual Normality:** The Q-Q plot showed an approximately linear pattern in the central part of the distribution, with noticeable deviations in the tails, particularly in the upper tail. Therefore, the normality assumption was not fully satisfied.
+
+**Homoscedasticity:** The residuals-versus-fitted plot showed residuals generally centered around zero, although variations in their dispersion suggested potential heteroscedasticity.
+
+**Random Effects Normality:** The Q-Q plots of the estimated random intercepts and random slopes indicated approximate marginal normality, with some deviations in the tails.
+
+**Residual Autocorrelation:** A strong positive lag-1 residual correlation was observed between consecutive days ($r = .723$), suggesting that the random effects structure did not fully account for temporal dependence. Therefore, an AR(1) residual correlation structure should be considered.
+
+**Model Convergence:** No singular fit was detected. However, convergence and near-identifiability warnings indicated potential numerical instability.
+
+### Conclusion
+
+Although no severe multicollinearity or singularity was detected, deviations from residual normality, potential heteroscedasticity, strong residual autocorrelation, and convergence warnings were observed. Predictor rescaling and a model with an AR(1) residual correlation structure should be evaluated before drawing final conclusions.
+
+
+```{r mlm-ar1}
+
+# Optional residual AR(1) comparison using actual calendar gaps
+
+if (requireNamespace("nlme", quietly = TRUE)) {
+
+  rf <- if (random == "(1|id)") {
+    ~ 1 | id
+  } else if (random == "(1 + time_days || id)") {
+    list(id = nlme::pdDiag(~ time_days))
+  } else {
+    ~ time_days | id
+  }
+
+  ff <- lme4::nobars(formula(model_final))
+
+  # Model with independent residuals
+  m_ind <- try(
+    nlme::lme(
+      ff,
+      random = rf,
+      data = model_data,
+      method = "REML"
+    )
+  )
+
+  # Model with AR(1) residual correlation
+  m_ar <- try(
+    nlme::lme(
+      ff,
+      random = rf,
+      data = model_data,
+      method = "REML",
+      correlation = nlme::corAR1(
+        form = ~ time_days | id
+      )
+    )
+  )
+
+  # Model comparison
+  if (inherits(m_ind, "lme") && inherits(m_ar, "lme")) {
+    print(anova(m_ind, m_ar))
+  } else {
+    stop("Model estimation failed.")
+  }
+
+} else {
+  stop("The nlme package is not installed.")
+}
+
+# Selected AR(1) model
+model_final_ar <- m_ar
+
+# Fixed and random effects
+summary(model_final_ar)
+
+# Estimated AR(1) correlation parameter
+coef(
+  model_final_ar$modelStruct$corStruct,
+  unconstrained = FALSE
+)
+
+# Confidence intervals
+nlme::intervals(model_final_ar, which = "fixed")
+
+# Variance components
+nlme::VarCorr(model_final_ar)
+
+# Model diagnostics
+res_ar <- residuals(
+  model_final_ar,
+  type = "normalized"
+)
+
+par(mfrow = c(1, 2))
+
+qqnorm(res_ar)
+qqline(res_ar)
+
+plot(fitted(model_final_ar), res_ar)
+abline(h = 0, col = "red")
+
+par(mfrow = c(1, 1))
+
+# Remaining autocorrelation
+plot(nlme::ACF(
+  model_final_ar,
+  resType = "normalized"
+))
+
+
+```
+
+
+### Residual Autocorrelation and AR(1) Model Comparison
+
+The diagnostic analysis revealed strong positive lag-1 residual
+autocorrelation ($r = .723$). Therefore, a model with an AR(1)
+residual correlation structure was compared with a model assuming
+independent residuals using REML estimation.
+
+**Hypotheses:**
+
+- $H_0: \rho = 0$ (No residual autocorrelation).
+- $H_1: \rho \neq 0$ (Residual autocorrelation is present).
+
+The likelihood ratio test indicated that the AR(1) model
+significantly improved model fit
+($\chi^2(1) = 472.39$, $p < .001$).
+
+The AR(1) model also showed substantially lower AIC
+(21574.98 vs. 22045.37) and BIC
+(21672.40 vs. 22136.29) values.
+
+Therefore, a linear multilevel model with correlated random
+intercepts and random slopes and an AR(1) residual correlation
+structure was provisionally selected.
+
+Further diagnostics are required to assess the assumptions
+and numerical stability of the selected model.
+
+
+### AR(1) Model Results and Diagnostics
+
+The AR(1) model significantly improved model fit compared to
+the model assuming independent residuals
+($\chi^2(1) = 472.39$, $p < .001$).
+The estimated AR(1) correlation parameter was $\rho = .628$.
+
+The ACF plot of the normalized residuals indicated that
+residual autocorrelation was substantially reduced.
+However, the Q-Q plot showed deviations from normality
+in the tails, and the residuals-versus-fitted plot
+suggested potential heteroscedasticity.
+
+### Fixed Effects
+
+The model identified four statistically significant predictors:
+
+- Time ($\beta = -0.001662$, $p = .0445$).
+- Within-person still hours ($\beta = 0.218274$, $p < .001$).
+- Within-person light exposure ($\beta = 0.002544$, $p < .001$).
+- Between-person light exposure ($\beta = -0.015954$, $p = .0043$).
+
+Stress and depression were not statistically significant
+at either the within-person or between-person level.
+Between-person still hours were also not significant.
+
+Interestingly, light exposure showed opposite associations
+at the within-person and between-person levels, highlighting
+the importance of distinguishing these two sources of variation.
+
+### Random Effects
+
+The random intercept variance was 3.370, while the random
+slope variance was 0.0000249. The correlation between
+random intercepts and slopes was -0.412, indicating that
+individuals with higher initial sleep duration tended
+to exhibit more negative temporal trajectories.
+
+### Conclusion
+
+The linear multilevel model with correlated random intercepts,
+random slopes, and an AR(1) residual correlation structure
+provided a substantially better fit than the model assuming
+independent residuals.
+
+Although temporal dependence was substantially reduced,
+deviations from residual normality and potential
+heteroscedasticity remained. The findings should therefore
+be interpreted with appropriate caution.
+
+Estimated Final Model:
+\[
+\begin{aligned}
+SleepDuration_{it}={}&9.207072\\
+&-0.001662Time_{it}\\
+&-0.031424Stress_{WP,it}\\
+&+0.016137Depression_{WP,it}\\
+&+0.218274StillHours_{WP,it}\\
+&+0.002544Light_{WP,it}\\
+&-0.233126Stress_{BP,i}\\
+&+0.218497Depression_{BP,i}\\
+&-0.062112StillHours_{BP,i}\\
+&-0.015954Light_{BP,i}\\
+&+u_{0i}+u_{1i}Time_{it}+\epsilon_{it}
+\end{aligned}
+\]
+
+Random effects distribution:
+\[
+\begin{pmatrix}
+u_{0i}\\u_{1i}
+\end{pmatrix}
+\sim N_2
+\left(
+\begin{pmatrix}0\\0\end{pmatrix},
+\begin{pmatrix}
+3.369818 & -0.003774\\
+-0.003774 & 0.000024898
+\end{pmatrix}
+\right)
+\]
+
+Residual variance ve correlation structure:
+\[
+Var(\epsilon_{it})=5.038393
+\]
+
+\[
+Corr(\epsilon_{it},\epsilon_{is})
+=0.627694^{|t-s|}
+\]
+
+# Analysis 3: Sleep quality and latent psychological distress
+
+Sleep quality remains an observed ordinal outcome. Stress and depression are two indicators of latent distress. Equal unit loadings identify the measurement scale; this is a substantive restriction, not evidence of invariance. The original, untrimmed data are used for this analysis because duration is not its outcome. Activity and light IQR flags are still excluded. Verify the direction of the ordinal scales against the codebook before interpreting coefficients.
+
+```{r dsem-data}
+# install.packages(c("rjags", "coda")) # JAGS must also be installed separately
+library(rjags); library(coda)
+d3 <- outlier_data %>% filter(!outlier_still_hours, !outlier_light_mean_ep_0) %>%
+  select(id,date,sleeping,stressed,depressed,still_hours,light_mean_ep_0) %>%
+  drop_na() %>% arrange(id,date)
+stopifnot(!anyDuplicated(d3[c("id","date")]))
+# Ordered categories for the outcome; indicators approximated as numeric.
+print(lapply(d3[c("sleeping","stressed","depressed")],table))
+d3 <- d3 %>% group_by(id) %>% mutate(day=as.numeric(date-min(date)),
+  still_bp=mean(still_hours), light_bp=mean(light_mean_ep_0),
+  still_wp=still_hours-still_bp, light_wp=light_mean_ep_0-light_bp) %>% ungroup()
+z <- function(x) as.numeric(scale(x))
+X <- cbind(z(d3$still_wp),z(d3$light_wp),z(d3$still_bp),z(d3$light_bp),z(d3$day))
+stopifnot(all(is.finite(X)))
+# Standardize indicators globally, not separately by period.
+Y <- cbind(z(d3$stressed),z(d3$depressed))
+q <- as.integer(factor(d3$sleeping,levels=sort(unique(d3$sleeping))))
+K <- max(q); stopifnot(K>=2)
+# Insert latent states for missing calendar days to preserve daily AR(1).
+grid <- d3 %>% group_by(id) %>% summarise(last=max(day),.groups="drop") %>%
+  tidyr::uncount(last+1,.id="day") %>% mutate(day=day-1L, state=row_number())
+grid$person <- as.integer(factor(grid$id))
+idx <- d3 %>% select(id,day) %>% left_join(grid,by=c("id","day")) %>% pull(state)
+first <- which(!duplicated(grid$id)); later <- setdiff(seq_len(nrow(grid)),first)
+stopifnot(length(later)>0)
+period <- as.integer(d3$day > median(d3$day))
+print(table(period))
+jdata <- list(N=nrow(d3),S=nrow(grid),J=max(grid$person),P=ncol(X),X=X,Y=Y,q=q,K=K,
+  idx=idx,person=grid$person,first=first,later=later,F=length(first),L=length(later),period=period)
+
+
+```
+### Data Preparation for Dynamic Structural Equation Modelling
+
+The analytical dataset for the Bayesian Dynamic Structural Equation Model consisted of 5,126 daily observations. Unlike the sleep duration analysis, observations were not excluded based on sleep duration outliers, as subjective sleep quality was the dependent variable in this analysis. Observations with extreme inactivity or light exposure values and incomplete records were excluded.
+
+Sleep quality, stress, and depression were originally measured on four-category ordinal scales ranging from 0 to 3. Sleep quality was retained as an ordinal outcome, whereas stress and depression were standardized and used as approximately continuous indicators of latent psychological distress.
+
+The frequency distributions indicated that sleep quality scores were concentrated in categories 2 and 3 (78.3%), whereas stress and depression scores were predominantly concentrated in categories 0 and 1 (75.9% and 83.4%, respectively).
+
+Inactivity and light exposure were decomposed into within-person and between-person components. All explanatory variables were subsequently standardized to improve numerical stability.
+
+A complete daily calendar grid was constructed between each participant's first and last retained observations to account for missing measurement days and preserve the daily autoregressive structure of latent psychological distress.
+
+For the longitudinal measurement invariance sensitivity analysis, observations were divided into two periods using the median of relative measurement days. The early period contained 2,574 observations (50.2%), while the late period contained 2,552 observations (49.8%). This division provided approximately balanced observation counts across the two measurement periods.
+
+
+```{r dsem-ordinal-distribution, fig.width=10, fig.height=6}
+
+# Calculate frequency and percentage distributions
+
+dsem_ordinal <- d3 %>%
+  select(sleeping, stressed, depressed) %>%
+  pivot_longer(
+    cols = everything(),
+    names_to = "Variable",
+    values_to = "Score"
+  ) %>%
+  mutate(
+    Variable = recode(
+      Variable,
+      sleeping = "Sleep Quality",
+      stressed = "Stress",
+      depressed = "Depression"
+    ),
+    Variable = factor(
+      Variable,
+      levels = c("Sleep Quality", "Stress", "Depression")
+    )
+  ) %>%
+  count(Variable, Score) %>%
+  group_by(Variable) %>%
+  mutate(
+    Percentage = n / sum(n) * 100
+  ) %>%
+  ungroup()
+
+# Create frequency distribution plot
+
+dsem_ordinal_plot <- ggplot(
+  dsem_ordinal,
+  aes(
+    x = factor(Score),
+    y = Percentage,
+    fill = Variable
+  )
+) +
+  geom_col(
+    position = position_dodge(width = 0.9),
+    width = 0.8
+  ) +
+  geom_text(
+    aes(label = sprintf("%.1f%%", Percentage)),
+    position = position_dodge(width = 0.9),
+    vjust = -0.5,
+    size = 3
+  ) +
+  scale_fill_manual(
+    values = c(
+      "Sleep Quality" = "steelblue",
+      "Stress" = "darkorange",
+      "Depression" = "mediumpurple"
+    )
+  ) +
+  scale_y_continuous(
+    expand = expansion(mult = c(0, 0.15))
+  ) +
+  labs(
+    title = "Distribution of Ordinal Variables",
+    subtitle = "Analytical sample for Bayesian DSEM",
+    x = "Ordinal Score",
+    y = "Percentage (%)",
+    fill = "Variable"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+
+# Display plot
+
+print(dsem_ordinal_plot)
+
+# Save plot
+
+ggsave(
+  filename = file.path(
+    plot_dir,
+    "14_dsem_ordinal_distribution.png"
+  ),
+  plot = dsem_ordinal_plot,
+  width = 10,
+  height = 6,
+  dpi = 300
+)
+
+```
+
+
+```{r dsem-model}
+# Dynamic latent distress with random person means and ordinal sleep outcome.
+# Invariance sensitivity: second indicator loading/intercept may change in late period.
+make_jags <- function(free=FALSE) {
+  measurement <- if(free) "Y[n,2] ~ dnorm(a2 + da*period[n] + (1+dl*period[n])*eta[idx[n]], tau2)" else "Y[n,2] ~ dnorm(a2 + eta[idx[n]], tau2)"
+  extra <- if(free) "da ~ dnorm(0,4); dl ~ dnorm(0,4)" else ""
+  paste0("model {
+  phi ~ dunif(-0.95,0.95)
+  sd_eta ~ dunif(0.01,3); tau_eta <- pow(sd_eta,-2)
+  sd_mu ~ dunif(0.01,3); sd_u ~ dunif(0.01,3)
+  for(j in 1:J){ mu[j] ~ dnorm(0,pow(sd_mu,-2)); u[j] ~ dnorm(0,pow(sd_u,-2)) }
+  for(f in 1:F){ eta[first[f]] ~ dnorm(mu[person[first[f]]],tau_eta*(1-pow(phi,2))) }
+  for(l in 1:L){ eta[later[l]] ~ dnorm(mu[person[later[l]]] + phi*(eta[later[l]-1]-mu[person[later[l]]]),tau_eta) }
+  a2 ~ dnorm(0,1); tau1 ~ dgamma(2,1); tau2 ~ dgamma(2,1)
+  bw ~ dnorm(0,1); bb ~ dnorm(0,1)
+  for(p in 1:P){ beta[p] ~ dnorm(0,1) }
+  for(k in 1:(K-1)){ rawcut[k] ~ dnorm(0,0.25) }
+  cut <- sort(rawcut)
+  for(n in 1:N){
+    Y[n,1] ~ dnorm(eta[idx[n]],tau1)
+    ",measurement,"
+    lin[n] <- u[person[idx[n]]] + bw*(eta[idx[n]]-mu[person[idx[n]]]) + bb*mu[person[idx[n]]] + inprod(beta[],X[n,])
+    for(k in 1:(K-1)){ cp[n,k] <- ilogit(cut[k]-lin[n]) }
+    pr[n,1] <- cp[n,1]
+    for(k in 2:K){ pr[n,k] <- ifelse(k==K,1,cp[n,min(k,K-1)])-cp[n,k-1] }
+    q[n] ~ dcat(pr[n,1:K])
+  }
+  ",extra,"
+}")
+}
+run_dsem <- function(free=FALSE) {
+  pars <- c("phi","bw","bb","beta","sd_eta","sd_mu","sd_u","a2","tau1","tau2","cut")
+  if(free) pars <- c(pars,"da","dl")
+  set.seed(2026)
+  m <- jags.model(textConnection(make_jags(free)),data=jdata,n.chains=3,n.adapt=1000,
+    inits=lapply(1:3,function(i) list(.RNG.name="base::Mersenne-Twister",.RNG.seed=2026+i)))
+  update(m,2000)
+  coda.samples(m,pars,n.iter=4000,thin=2)
+}
+fit_invariant <- run_dsem(FALSE)
+print(summary(fit_invariant)); print(gelman.diag(fit_invariant,multivariate=FALSE)); print(effectiveSize(fit_invariant))
+plot(fit_invariant[,c("phi","bw","bb")])
+```
+
+```{r dsem-invariance}
+fit_partial <- run_dsem(TRUE)
+print(summary(fit_partial)); print(gelman.diag(fit_partial,multivariate=FALSE)); print(effectiveSize(fit_partial))
+print(summary(fit_partial[,c("da","dl")]))
+plot(fit_partial[,c("da","dl")])
+# Intervals around zero do not prove invariance; first indicator is assumed invariant.
+# Check convergence and indicator assumptions before interpreting any effect.
+saveRDS(list(invariant=fit_invariant,partial=fit_partial),file.path(plot_dir,"dsem_fits.rds"))
+```
