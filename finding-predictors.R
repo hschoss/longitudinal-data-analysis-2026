@@ -64,7 +64,16 @@ dat$duration_score <- with(dat,
 # Equal weights; NA if either part is missing
 dat$rest_sleep <- 0.5 * dat$quality + 0.5 * dat$duration_score
 
-st
+person sleeps 10 hours -> duratoin_score is 0.7
+person gives a 3 rating -> then the score is 3 / 3 = 1 
+
+so restful sleep score is : 0.5 * 0.7 + 0.5 * 1
+
+0.85
+
+0.4 
+
+0.4 
 
 find a good formula for restul sleep in the literature.
 

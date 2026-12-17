@@ -8,14 +8,135 @@ setwd("/home/hannes/nc/qds/ps05-longitudinal-data-analysis/project")
 dat <- read.delim("data/0005_wang_ts.tsv", header = TRUE, sep = "\t")
 dat$date <- as.Date(dat$date, format = "%Y-%m-%d")
 
-
-
 # mina's selection
 sel_var <- c("id", "date", "sleep_duration", "stressed", "depressed",
-             "sleeping", "act_walking_ep_0", "act_still_ep_0")
+             "sleeping", "act_walking_ep_0", "light_mean_ep_0",
+             "act_still_ep_0", 
+             "act_still_ep_1", 
+             "act_still_ep_2", 
+             "act_still_ep_3", 
+             "act_still_ep_4",
+             "act_on_foot_ep_0",
+             "act_on_foot_ep_1",
+             "act_on_foot_ep_2",
+             "act_on_foot_ep_3",
+             "act_on_foot_ep_4"
+)
 
 sleep <- subset(x = dat, select = sel_var)
 
+
+## sleep_duration cleaning
+
+# is sleeping more than 20 hours per day a statistical outlier? 
+# should we exclude this data to improve our model?
+
+hist(sleep$sleep_duration, breaks = 100)
+
+# we are sticking with this, because we think this follows a distribution
+
+
+## light_mean_ep_0 cleaning
+
+# are they in a hospitable or in a psychiatry?
+# how is it measured? 
+
+hist(sleep$light_mean_ep_0, xlim = c(0, 1000), breaks = 1000)
+
+# lux 100   ~ Homes, Theatres       ~ 0.74% of the data
+# lux 50    ~ Family Living Room    ~ 0.50% of the data
+# lux 0     ~ dark
+
+
+## activity measurement
+
+# how is it measured?  myogrphy 
+
+# measured in seconds
+
+
+# running variables are empty!
+
+# how did they measure the still activity?
+
+sum(sleep$act_still_ep_0) / length(unique(sleep$id)) / 60 / 60
+[1] 2084.532
+>
+
+a <- aggregate(act_still_ep_0 ~ id, sleep, mean)
+b <- aggregate(act_on_foot_ep_0 ~ id, sleep, mean)
+c <- merge(a, b, by = "id")
+
+c$index <- 1:nrow(c)
+
+plot(act_still_ep_0 ~ index, c, type = "l", ylim = c(0, 100000), col = "blue")
+points(act_on_foot_ep_0 ~ index, c, type = "l", col = "red")
+
+
+cor(c$act_still_ep_0, c$act_on_foot_ep_0, method = "spearman")
+# -0.8592387
+
+# we are using on foot for our model, as a measure of physical activity 
+
+hist(a$act_still_ep_0, breaks = 100)
+
+
+# what is the difference between on foot and walking?
+# foot includes both walking and running, but both of them are zero.
+
+a <- aggregate(act_on_foot_ep_0 ~ id, sleep, mean)
+b <- aggregate(act_on_foot_ep_0 ~ id, sleep, mean)
+c <- merge(a, b, by = "id")
+
+points(act_on_foot_ep_0 ~ index, c, type = "l", col = "red")
+
+
+
+## variables for the model ---------------------------------------------------
+
+# f(sleep_duration, sleeping) -> restorative_sleep
+
+## model 1 + 2 
+# sleep_duration
+# act_on_foot_ep_0  -> foot     (in hours)
+# light_mean_ep_0   -> light    (in lux)
+# stressed
+# depressed
+
+
+## model 3 
+# act_on_foot_ep_0  -> foot     (in hours)
+# light_mean_ep_0   -> light    (in lux)
+# stressed
+# depressed
+
+
+
+
+sleep <- c("id", "date", "sleep_duration", "stressed", "depressed",
+             "sleeping", "act_walking_ep_0", "light_mean_ep_0",
+             "act_still_ep_0", 
+             "act_still_ep_1", 
+             "act_still_ep_2", 
+             "act_still_ep_3", 
+             "act_still_ep_4",
+             "act_on_foot_ep_0",
+             "act_on_foot_ep_1",
+             "act_on_foot_ep_2",
+             "act_on_foot_ep_3",
+             "act_on_foot_ep_4"
+)
+
+
+
+# if we use the same predictors in multiple models it can lead to
+# multicollinearity! But we are doing multiple and separate analyses and not a
+# model difference test...
+
+
+
+
+ 
 ## descriptive stats ---------------------------------------------------------
 
 # number of participants
