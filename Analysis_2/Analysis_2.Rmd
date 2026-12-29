@@ -1,0 +1,6128 @@
+---
+title: "Longitudinal Data Analysis: Sleep Duration and Quality"
+output:
+  pdf_document:
+    latex_engine: xelatex
+    toc: true
+    toc_depth: 2
+    number_sections: true
+---
+
+# part 1: descriptive analysis and data preparation
+
+This part focuses on the descriptive analysis, data preparation, outlier detection, preliminary relationships between the study variables.
+
+# 1. load packages
+
+```{r load-packages, message=FALSE, warning=FALSE}
+# load required packages
+
+library(tidyverse)
+library(psych)
+library(knitr)
+library(lubridate)
+library(lme4)
+library(lmerTest)
+library(performance)
+library(ggplot2)
+```
+
+# 2. load dataset
+
+```{r load-dataset}
+
+# Define the dataset path
+
+data_path <- "/Users/minayildirim/Library/Mobile Documents/com~apple~CloudDocs/Tubingen/lessons/3rd semester /Longitudinal Data Analysis/datasets/0005_wang_ts.tsv"
+
+# Check if the dataset exists
+
+if (!file.exists(data_path)) {
+  stop("Dataset not found. Please check the file path.")
+}
+
+# Load the dataset
+
+dat <- read.delim(
+  data_path,
+  header = TRUE,
+  sep = "\t"
+)
+
+# Create a folder for saving plots
+
+plot_dir <- file.path(
+  dirname(normalizePath(data_path)),
+  "plots_revised"
+)
+
+if (!dir.exists(plot_dir)) {
+  dir.create(plot_dir, recursive = TRUE)
+}
+
+# load the dataset
+
+dat <- read.delim(
+  data_path,
+  header = TRUE,
+  sep = "\t"
+)
+
+# convert date variable
+
+dat$date <- as.Date(
+  dat$date,
+  format = "%Y-%m-%d"
+)
+
+# inspect the dataset
+
+head(dat, 5)
+
+###act_on_foot_ep_0
+```
+
+# 3. inspect original dataset
+
+```{r inspect-dataset}
+# inspect dataset dimensions
+
+dim(dat)
+
+# number of participants
+
+n_distinct(dat$id)
+
+# number of observations
+
+nrow(dat)
+
+
+
+```
+
+# 4. select relevant variables
+
+The analysis focuses on sleep, psychological states, and daily activity patterns. The selected variables include participant identification, date, sleep duration, subjective sleep quality, stress, depression, still activity, and light exposure.
+
+```{r select-variables}
+# define variables for the analysis
+
+sel_var <- c(
+  "id",
+  "date",
+  "sleep_duration",
+  "sleeping",
+  "stressed",
+  "depressed",
+  "act_on_foot_ep_0",
+  "light_mean_ep_0"
+)
+
+# select relevant variables and calculate still activity in hours
+
+selected_data_original <- dat %>%
+  select(all_of(sel_var)) %>%
+  mutate(
+    foot = act_on_foot_ep_0 / 3600
+  )
+
+# preserve the selected dataset before outlier removal
+
+selected_data <- selected_data_original
+
+# inspect selected variables
+
+glimpse(selected_data)
+
+dim(selected_data)
+```
+
+# 5. define variable groups
+
+The variables are divided into continuous and ordinal variables. The IQR method is applied only to continuous variables.
+
+```{r define-variable-groups}
+# continuous variables
+
+continuous_vars <- c(
+  "sleep_duration",
+  "foot",
+  "light_mean_ep_0" #name it light
+)
+
+# ordinal variables
+
+ordinal_vars <- c(
+  "sleeping",
+  "stressed",
+  "depressed"
+)
+
+# predictors considered for the multilevel model
+
+predictor_vars <- c(
+  "stressed",
+  "depressed",
+  "foot",
+  "light_mean_ep_0"
+)
+
+# inspect variable groups
+
+continuous_vars
+ordinal_vars
+predictor_vars
+```
+
+# 6. descriptive statistics 
+
+Descriptive statistics are calculated before removing potential outliers. This provides an overview of the original distributions.
+
+```{r descriptive-before-outliers}
+# calculate descriptive statistics
+
+descriptive_before <- selected_data %>%
+  summarise(
+    across(
+      all_of(c(continuous_vars, ordinal_vars)),
+      list(
+        N = ~ sum(!is.na(.)),
+        Missing = ~ sum(is.na(.)),
+        Mean = ~ mean(., na.rm = TRUE),
+        SD = ~ sd(., na.rm = TRUE),
+        Median = ~ median(., na.rm = TRUE),
+        Min = ~ min(., na.rm = TRUE),
+        Q1 = ~ quantile(., 0.25, na.rm = TRUE),
+        Q3 = ~ quantile(., 0.75, na.rm = TRUE),
+        Max = ~ max(., na.rm = TRUE)
+      ),
+      .names = "{.col}_{.fn}"
+    )
+  ) %>%
+  pivot_longer(
+    cols = everything(),
+    names_to = c("Variable", ".value"),
+    names_pattern =
+      "(.+)_(N|Missing|Mean|SD|Median|Min|Q1|Q3|Max)"
+  )
+
+# display descriptive statistics
+
+knitr::kable(
+  descriptive_before,
+  digits = 2,
+  caption = "Descriptive Statistics"
+)
+```
+
+# 7. visualisation 
+
+## 7.1 histograms
+
+```{r histograms-before-outliers, fig.width=9, fig.height=10}
+# reshape continuous variables into long format
+
+continuous_long_before <- selected_data %>%
+  select(all_of(continuous_vars)) %>%
+  pivot_longer(
+    cols = everything(),
+    names_to = "Variable",
+    values_to = "Value"
+  ) %>%
+  mutate(
+    Variable = recode(
+      Variable,
+      sleep_duration = "Sleep Duration",
+      foot = "On foot Activity (hours)",
+      light_mean_ep_0 = "Light Exposure"
+    )
+  ) %>%
+  filter(!is.na(Value))
+
+# create histograms
+
+histogram_before <- ggplot(
+  continuous_long_before,
+  aes(x = Value)
+) +
+  geom_histogram(
+    bins = 30,
+    fill = "steelblue",
+    color = "white"
+  ) +
+  facet_wrap(
+    ~ Variable,
+    scales = "free",
+    ncol = 1
+  ) +
+  labs(
+    title = "Continuous Variables",
+    x = "Value",
+    y = "Frequency"
+  ) +
+  theme_minimal(base_size = 12)
+
+histogram_before
+
+# save histogram
+
+ggsave(
+  filename = file.path(
+    plot_dir,
+    "01_histogram_before_outlier_removal.png"
+  ),
+  plot = histogram_before,
+  width = 9,
+  height = 10,
+  dpi = 300
+)
+```
+
+## 7.2 boxplots
+
+```{r boxplots-before-outliers, fig.width=9, fig.height=10}
+
+# create boxplots
+
+boxplot_before <- ggplot(
+  continuous_long_before,
+  aes(
+    x = Variable,
+    y = Value
+  )
+) +
+  geom_boxplot(
+    fill = "lightblue",
+    color = "darkblue",
+    outlier.color = "red",
+    outlier.alpha = 0.5
+  ) +
+  facet_wrap(
+    ~ Variable,
+    scales = "free",
+    ncol = 1
+  ) +
+  labs(
+    title = "Boxplots",
+    x = NULL,
+    y = "Value"
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    axis.text.x = element_blank()
+  )
+
+boxplot_before
+
+# save boxplot
+
+ggsave(
+  filename = file.path(
+    plot_dir,
+    "02_boxplot_before_outlier_removal.png"
+  ),
+  plot = boxplot_before,
+  width = 9,
+  height = 10,
+  dpi = 300
+)
+```
+
+## 9.1 check dataset
+
+```{r check-cleaned-data}
+# inspect dimensions after outlier removal
+
+dim(selected_data)
+
+# number of participants
+
+n_distinct(selected_data$id)
+
+# observations per participant
+
+summary(
+  as.numeric(table(selected_data$id))
+)
+
+# check missing values
+
+colSums(is.na(selected_data))
+```
+
+
+# 10. frequency distributions of ordinal variables
+
+The frequency distributions of the ordinal variables are examined to understand the distribution of subjective sleep quality, stress, and depression scores.
+
+```{r ordinal-frequency}
+# calculate frequency distributions
+
+ordinal_frequency <- selected_data %>%
+  select(all_of(ordinal_vars)) %>%
+  pivot_longer(
+    cols = everything(),
+    names_to = "Variable",
+    values_to = "Score"
+  ) %>%
+  filter(!is.na(Score)) %>%
+  count(
+    Variable,
+    Score
+  ) %>%
+  group_by(Variable) %>%
+  mutate(
+    Percentage = n / sum(n) * 100
+  ) %>%
+  ungroup()
+
+# display frequency distributions
+
+knitr::kable(
+  ordinal_frequency,
+  digits = 2,
+  caption = "Frequency Distribution of Ordinal Variables"
+)
+```
+
+# 15. correlation analysis
+
+Spearman's rank correlation is used to examine the bivariate associations between the Sleep Duration Index and the explanatory variables. This method is appropriate for examining monotonic associations when variables include ordinal measurements.
+
+```{r correlation-analysis}
+# select variables for correlation analysis
+
+correlation_data <- selected_data %>%
+  select(
+    sleep_duration,
+    stressed,
+    depressed,
+    foot,
+    light_mean_ep_0
+  )
+
+# calculate Spearman correlation matrix
+
+correlation_matrix <- cor(
+  correlation_data,
+  method = "spearman",
+  use = "pairwise.complete.obs"
+)
+
+# display correlation matrix
+
+round(
+  correlation_matrix,
+  3
+)
+```
+
+# 16. psychological states over time
+
+The following analysis illustrates the average stress and depression scores over time.
+
+```{r psychological-states-over-time, fig.width=10, fig.height=6}
+# calculate daily mean psychological scores
+
+psychological_trends <- selected_data %>%
+  group_by(date) %>%
+  summarise(
+    mean_stress = mean(
+      stressed,
+      na.rm = TRUE
+    ),
+    mean_depression = mean(
+      depressed,
+      na.rm = TRUE
+    ),
+    .groups = "drop"
+  ) %>%
+  pivot_longer(
+    cols = c(
+      mean_stress,
+      mean_depression
+    ),
+    names_to = "Variable",
+    values_to = "Mean_Score"
+  ) %>%
+  mutate(
+    Variable = recode(
+      Variable,
+      mean_stress = "Stress",
+      mean_depression = "Depression"
+    ),
+    Mean_Score = ifelse(
+      is.finite(Mean_Score),
+      Mean_Score,
+      NA_real_
+    )
+  )
+
+# create plot
+
+psychological_plot <- ggplot(
+  psychological_trends,
+  aes(
+    x = date,
+    y = Mean_Score,
+    color = Variable
+  )
+) +
+  geom_line(
+    linewidth = 0.8,
+    na.rm = TRUE
+  ) +
+  geom_point(
+    size = 1.2,
+    na.rm = TRUE
+  ) +
+  labs(
+    title = "Psychological States Over Time",
+    x = "Date",
+    y = "Average Score",
+    color = "Variable"
+  ) +
+  scale_y_continuous(
+    limits = c(0, 3)
+  ) +
+  theme_minimal()
+
+psychological_plot
+
+# save plot
+
+ggsave(
+  filename = file.path(
+    plot_dir,
+    "08_psychological_states_over_time.png"
+  ),
+  plot = psychological_plot,
+  width = 10,
+  height = 6,
+  dpi = 300
+)
+```
+
+# 17. sleep duration and predictors
+
+The following plots illustrate the bivariate relationships between sleep duration and each explanatory variable.
+
+## 17.1 sleep duration and stress
+
+```{r sleep-vs-stress, fig.width=8, fig.height=6}
+# plot sleep duration against stress
+
+sleep_stress_plot <- ggplot(
+  selected_data,
+  aes(
+    x = stressed,
+    y = sleep_duration
+  )
+) +
+  geom_jitter(
+    width = 0.15,
+    height = 0,
+    alpha = 0.25
+  ) +
+  geom_smooth(
+    method = "lm",
+    se = TRUE,
+    color = "blue"
+  ) +
+  labs(
+    title = "Sleep Duration versus Stress",
+    x = "Stress Score",
+    y = "Sleep Duration Score"
+  ) +
+  theme_minimal()
+
+sleep_stress_plot
+
+# save plot
+
+ggsave(
+  filename = file.path(
+    plot_dir,
+    "09_sleep_duration_vs_stress.png"
+  ),
+  plot = sleep_stress_plot,
+  width = 8,
+  height = 6,
+  dpi = 300
+)
+```
+
+## 17.2 sleep duration and depression
+
+```{r sleep-vs-depression, fig.width=8, fig.height=6}
+# plot sleep duration against depression
+
+sleep_depression_plot <- ggplot(
+  selected_data,
+  aes(
+    x = depressed,
+    y = sleep_duration
+  )
+) +
+  geom_jitter(
+    width = 0.15,
+    height = 0,
+    alpha = 0.25
+  ) +
+  geom_smooth(
+    method = "lm",
+    se = TRUE,
+    color = "blue"
+  ) +
+  labs(
+    title = "Sleep Duration versus Depression",
+    x = "Depression Score",
+    y = "Sleep Duration Score"
+  ) +
+  theme_minimal()
+
+sleep_depression_plot
+
+# save plot
+
+ggsave(
+  filename = file.path(
+    plot_dir,
+    "10_sleep_duration_vs_depression.png"
+  ),
+  plot = sleep_depression_plot,
+  width = 8,
+  height = 6,
+  dpi = 300
+)
+```
+
+## 17.3 sleep duration and on foot activity
+
+```{r sleep-vs-still-activity, fig.width=8, fig.height=6}
+# plot sleep duration against still activity
+
+sleep_still_plot <- ggplot(
+  selected_data,
+  aes(
+    x = foot,
+    y = sleep_duration
+  )
+) +
+  geom_point(
+    alpha = 0.25
+  ) +
+  geom_smooth(
+    method = "lm",
+    se = TRUE,
+    color = "blue"
+  ) +
+  labs(
+    title = "Sleep Duration versus Still Activity",
+    x = "Still Activity (hours)",
+    y = "Sleep Duration Score"
+  ) +
+  theme_minimal()
+
+sleep_still_plot
+
+# save plot
+
+ggsave(
+  filename = file.path(
+    plot_dir,
+    "11_sleep_duration_vs_still_activity.png"
+  ),
+  plot = sleep_still_plot,
+  width = 8,
+  height = 6,
+  dpi = 300
+)
+```
+
+## 17.4 sleep duration and light exposure
+
+```{r sleep-vs-light-exposure, fig.width=8, fig.height=6}
+# plot sleep duration against light exposure
+
+sleep_light_plot <- ggplot(
+  selected_data,
+  aes(
+    x = light_mean_ep_0,
+    y = sleep_duration
+  )
+) +
+  geom_point(
+    alpha = 0.25
+  ) +
+  geom_smooth(
+    method = "lm",
+    se = TRUE,
+    color = "blue"
+  ) +
+  labs(
+    title = "Sleep Duration versus Light Exposure",
+    x = "Light Exposure",
+    y = "Sleep Duration Score"
+  ) +
+  theme_minimal()
+
+sleep_light_plot
+
+# save plot
+
+ggsave(
+  filename = file.path(
+    plot_dir,
+    "12_sleep_duration_vs_light_exposure.png"
+  ),
+  plot = sleep_light_plot,
+  width = 8,
+  height = 6,
+  dpi = 300
+)
+```
+
+# 18. daily sleep duration time series
+
+The daily mean Sleep Duration Index is examined as a time series. A seven-day moving average is added to illustrate the broader trend.
+
+```{r daily-sleep-duration-time-series}
+# calculate daily mean sleep duration
+
+daily_sleep_duration <- selected_data %>%
+  group_by(date) %>%
+  summarise(
+    mean_sleep_duration = mean(
+      sleep_duration,
+      na.rm = TRUE
+    ),
+    .groups = "drop"
+  ) %>%
+  filter(is.finite(mean_sleep_duration)) %>%
+  arrange(date)
+
+# create a complete daily date sequence
+
+all_dates <- seq(
+  min(daily_sleep_duration$date),
+  max(daily_sleep_duration$date),
+  by = "day"
+)
+
+# create a vector containing daily observations
+
+y <- rep(
+  NA_real_,
+  length(all_dates)
+)
+
+y[
+  match(
+    daily_sleep_duration$date,
+    all_dates
+  )
+] <- daily_sleep_duration$mean_sleep_duration
+
+# create daily time series
+
+sleep_duration_ts <- stats::ts(
+  y,
+  frequency = 7
+)
+
+# calculate seven-day moving average
+
+ma7 <- stats::filter(
+  sleep_duration_ts,
+  filter = rep(1 / 7, 7),
+  sides = 2
+)
+
+# save the time-series plot
+
+png(
+  filename = file.path(
+    plot_dir,
+    "13_daily_sleep_duration_time_series.png"
+  ),
+  width = 1500,
+  height = 900,
+  res = 150
+)
+
+plot(
+  sleep_duration_ts,
+  xlab = "Time",
+  ylab = "Mean Sleep Duration Score",
+  main = "Daily Sleep Duration Index"
+)
+
+lines(
+  ma7,
+  col = "red",
+  lwd = 2
+)
+
+legend(
+  "topright",
+  legend = c(
+    "Daily mean",
+    "7-day moving average"
+  ),
+  col = c("black", "red"),
+  lty = 1,
+  lwd = c(1, 2)
+)
+
+dev.off()
+
+# confirm where the plots were saved
+
+message(
+  "All plots were saved in: ",
+  normalizePath(plot_dir)
+)
+```
+
+
+# Analysis 2: Sleep duration multilevel models
+
+The data have a two-level hierarchical structure, with 5,853 daily observations (Level 1) nested within 60 participants (Level 2). Sleep duration is the dependent variable. Level 1 includes standardized linear and quadratic time effects and the within-person components of stress, depression, on-foot activity, and light exposure. Level 2 includes the between-person components of these four predictors. Random intercepts and random linear time slopes are included to account for individual differences in expected sleep duration and temporal trajectories. This specification allows the model to distinguish daily within-person fluctuations from systematic between-person differences.
+
+```{r mlm-preparation}
+# Keep original calendar origin even when observations are removed.
+origins <- selected_data_original %>% filter(!is.na(date), !is.na(id)) %>%
+  group_by(id) %>% summarise(origin = min(date), .groups = "drop")
+model_data <- selected_data %>% left_join(origins, by = "id") %>%
+  mutate(time_days = as.numeric(date - origin), id = factor(id)) %>%
+  select(id, date, time_days, sleep_duration, all_of(predictor_vars)) %>%
+  drop_na() %>% arrange(id, date)
+stopifnot(!anyDuplicated(model_data[c("id", "date")]))
+model_data <- model_data %>% group_by(id) %>%
+  mutate(across(all_of(predictor_vars), list(pm = mean, wp = ~ .x - mean(.x)))) %>% ungroup()
+for (v in predictor_vars) {
+  pm <- paste0(v, "_pm")
+  model_data[[paste0(v, "_bp")]] <- model_data[[pm]] -
+    mean(model_data[[pm]][!duplicated(model_data$id)])
+}
+print(dim(model_data)); print(n_distinct(model_data$id))
+print(psych::describe(model_data[c("sleep_duration", predictor_vars)]))
+```
+
+To distinguish within-person and between-person effects, each time-varying predictor was decomposed into two components using person-mean centering and grand-mean centering of person-specific means. The dependent variable, sleep duration, was retained in its original measurement scale.
+
+- 5853 observations: Level 1 sample size 
+- 60 participants: Level 2 sample size 
+
+
+```{r mlm-trajectories}
+ggplot(model_data, aes(time_days, sleep_duration, group = id)) +
+  geom_line(alpha = .15) + theme_minimal()
+
+ggplot(
+  model_data,
+  aes(
+    x = time_days,
+    y = sleep_duration,
+    group = id
+  )
+) +
+  geom_line(
+    alpha = 0.20,
+    color = "steelblue"
+  ) +
+  labs(
+    title = "Individual Trajectories of Sleep Duration",
+    x = "Days Since First Measurement",
+    y = "Sleep Duration (Hours)"
+  ) +
+  theme_minimal(base_size = 12)
+```
+The spaghetti plot illustrates individual trajectories of sleep duration over time for 60 participants. Substantial within-person fluctuations and between-person differences can be observed. Although no clear overall temporal trend is visually apparent, the considerable overlap between individual trajectories makes it difficult to identify systematic patterns. These observations motivate the use of multilevel models to account for individual differences and repeated measurements.
+
+```{r mlm-null}
+model_null <- lmer(sleep_duration ~ 1 + (1|id), model_data, REML=TRUE)
+summary(model_null)
+v0 <- as.data.frame(VarCorr(model_null))$vcov
+icc_null <- v0[1]/sum(v0)
+print(icc_null)
+null_ml <- update(model_null, REML=FALSE)
+no_random <- lm(sleep_duration ~ 1, model_data)
+LR0 <- max(0, 2 * as.numeric(logLik(null_ml)-logLik(no_random)))
+p_random_intercept <- if (LR0 == 0) 1 else .5*pchisq(LR0,1,lower.tail=FALSE)
+print(p_random_intercept)
+```
+Level 1:
+\[
+Y_{it}=\beta_{0i}+\epsilon_{it}
+\]
+
+Level 2:
+\[
+\beta_{0i}=\gamma_{00}+u_{0i}
+\]
+
+Combined model:
+\[
+Y_{it}=\gamma_{00}+u_{0i}+\epsilon_{it}
+\]
+
+
+$$
+\text{Sleep Duration}_{it}
+=9.4592+u_{0i}+\epsilon_{it}
+$$
+
+\[
+H_0:\sigma_{u_0}^2=0
+\]
+\[
+H_1:\sigma_{u_0}^2>0
+\]
+
+
+An unconditional random intercept model was estimated to examine the variance decomposition of sleep duration. The analysis included 5,853 observations from 60 participants. The estimated overall mean sleep duration was 9.46 hours (SE = 0.31). The between-person variance was 5.498, while the within-person variance was 8.683, resulting in an intraclass correlation coefficient (ICC) of 0.388.
+\[
+ICC=\frac{\sigma_{u_0}^2}
+{\sigma_{u_0}^2+\sigma_\epsilon^2}
+\]
+
+\[
+ICC=\frac{5.498}{5.498+8.683}
+=\boxed{0.3877}
+\]
+
+This indicates that approximately 38.8% of the total variance in sleep duration was attributable to between-person differences, whereas 61.2% was attributable to within-person fluctuations. The boundary-corrected likelihood ratio test indicated that including a random intercept significantly improved model fit compared to an ordinary linear model (p < .001), supporting the use of multilevel modelling to account for the hierarchical structure of the data.
+
+
+
+## Data preparation
+```{r mlm-data-preparation}
+
+
+# Define substantive predictors.
+
+predictor_vars <- c(
+  "stressed",
+  "depressed",
+  "foot",
+  "light_mean_ep_0"
+)
+
+# Identify the original starting date for each participant.
+
+origins <- selected_data_original %>%
+  filter(
+    !is.na(id),
+    !is.na(date)
+  ) %>%
+  group_by(id) %>%
+  summarise(
+    origin = min(date),
+    .groups = "drop"
+  )
+
+# Prepare the analytical dataset.
+
+model_data <- selected_data %>%
+  left_join(origins, by = "id") %>%
+  mutate(
+    time_days = as.numeric(date - origin),
+    id = factor(id)
+  ) %>%
+  select(
+    id,
+    date,
+    time_days,
+    sleep_duration,
+    all_of(predictor_vars)
+  ) %>%
+  drop_na() %>%
+  arrange(id, date) %>%
+  droplevels() %>%
+  as.data.frame()
+
+# Check for duplicate participant-date observations.
+
+stopifnot(
+  !anyDuplicated(model_data[c("id", "date")])
+)
+
+# Check the time variable.
+
+stopifnot(
+  sd(model_data$time_days) > 0,
+  all(model_data$time_days >= 0),
+  all(model_data$time_days ==
+        floor(model_data$time_days))
+)
+
+# Check the sample size.
+
+dim(model_data)
+
+n_distinct(model_data$id)
+
+# Number of observations per participant.
+
+summary(
+  as.numeric(table(model_data$id))
+)
+
+# Check missing values.
+
+colSums(is.na(model_data))
+
+# Descriptive statistics.
+
+print(
+  psych::describe(
+    model_data[c(
+      "sleep_duration",
+      predictor_vars
+    )]
+  )
+)
+
+```
+
+The analytical sample consisted of 5,853 observations nested within 60 participants. The number of observations per participant ranged from 8 to 165, with an average of 97.55 observations. The resulting dataset had an unbalanced longitudinal structure.
+
+Participants reported an average sleep duration of 9.01 hours (SD = 3.61). Mean on-foot activity was approximately 0.51 hours per observation. Light exposure exhibited a strongly positively skewed distribution, indicating substantial variability and potentially influential extreme observations.
+
+##Standardization and decomposition of predictors
+```{r mlm-centering}
+
+# Standardize time.
+
+model_data <- model_data %>%
+  mutate(
+    time_z = as.numeric(scale(time_days)),
+    time_z2 = time_z^2
+  )
+
+# Calculate participant-specific means and
+# within-person deviations.
+
+model_data <- model_data %>%
+  group_by(id) %>%
+  mutate(
+    across(
+      all_of(predictor_vars),
+      list(
+        pm = ~ mean(.x),
+        wp = ~ .x - mean(.x)
+      )
+    )
+  ) %>%
+  ungroup() %>%
+  as.data.frame()
+
+# Calculate between-person components.
+
+# Each participant receives equal weight when
+# calculating the grand mean.
+
+for (v in predictor_vars) {
+
+  pm <- paste0(v, "_pm")
+
+  grand_mean <- mean(
+    model_data[[pm]][!duplicated(model_data$id)]
+  )
+
+  model_data[[paste0(v, "_bp")]] <-
+    model_data[[pm]] - grand_mean
+
+}
+
+# Scale within-person and between-person components
+# using the same original predictor standard deviation.
+
+for (v in predictor_vars) {
+
+  predictor_sd <- sd(model_data[[v]])
+
+  stopifnot(
+    is.finite(predictor_sd),
+    predictor_sd > 0
+  )
+
+  wp <- paste0(v, "_wp")
+
+  bp <- paste0(v, "_bp")
+
+  model_data[[paste0(wp, "_z")]] <-
+    model_data[[wp]] / predictor_sd
+
+  model_data[[paste0(bp, "_z")]] <-
+    model_data[[bp]] / predictor_sd
+
+}
+
+# Define standardized predictor names.
+
+terms_wp <- paste0(predictor_vars, "_wp_z")
+
+terms_bp <- paste0(predictor_vars, "_bp_z")
+
+all_predictors <- c(
+  terms_wp,
+  terms_bp
+)
+
+# Inspect the transformed variables.
+
+print(
+  psych::describe(
+    model_data[
+      c(
+        "time_z",
+        "time_z2",
+        terms_wp,
+        terms_bp
+      )
+    ]
+  )
+)
+
+# Check within-person centering.
+
+centering_check <- model_data %>%
+  group_by(id) %>%
+  summarise(
+    across(all_of(terms_wp), mean),
+    .groups = "drop"
+  )
+
+print(head(centering_check))
+
+```
+
+
+Time was standardized across the analytical sample to facilitate numerical estimation and interpretation. A quadratic time term was subsequently created to capture potential nonlinear changes in sleep duration.
+
+Each time-varying predictor was decomposed into within-person (WP) and between-person (BP) components. Within-person effects represent deviations from an individual's usual predictor level, whereas between-person effects represent differences in average predictor levels across participants.
+
+The participant-specific means of the within-person components were approximately zero, confirming that person-mean centering was successfully implemented.
+
+## Loaded Mean Structure
+
+```{r mlm-loaded-model}
+
+
+# Full linear fixed-effects structure.
+
+linear_terms <- c(
+  "time_z",
+  all_predictors
+)
+
+# Full quadratic fixed-effects structure.
+
+quadratic_terms <- c(
+  "time_z",
+  "time_z2",
+  all_predictors
+)
+
+# Define the full linear model formula.
+
+full_linear_formula <- reformulate(
+  linear_terms,
+  response = "sleep_duration"
+)
+
+# Define the loaded quadratic model formula.
+
+full_quadratic_formula <- reformulate(
+  quadratic_terms,
+  response = "sleep_duration"
+)
+
+# Inspect model formulas.
+
+print(full_linear_formula)
+
+print(full_quadratic_formula)
+
+```
+
+
+Following the top-down model-building strategy, a loaded mean structure was specified before evaluating alternative random-effects structures. The model included linear and quadratic time effects, together with the within-person and between-person components of stress, depressive symptoms, on-foot activity, and light exposure.
+
+The fixed-effects structure was held constant during the comparison of random-effects models to ensure that differences in model fit could be attributed to the random-effects specification.
+
+### Level 1 (Within-person model)
+
+At Level 1, sleep duration is modelled as a function
+of standardized linear and quadratic time effects,
+together with within-person deviations in stress,
+depressive symptoms, on-foot activity, and light exposure.
+
+$$
+\begin{aligned}
+Y_{it}={}&\beta_{0i}\\
+&+\beta_{1i}\text{Time}_{it}\\
+&+\beta_{2i}\text{Time}_{it}^{2}\\
+&+\beta_{3i}\text{Stress}_{WP,it}\\
+&+\beta_{4i}\text{Depression}_{WP,it}\\
+&+\beta_{5i}\text{Foot}_{WP,it}\\
+&+\beta_{6i}\text{Light}_{WP,it}\\
+&+\epsilon_{it}
+\end{aligned}
+$$
+
+Here, $Y_{it}$ represents sleep duration for participant
+$i$ at measurement occasion $t$, and $\epsilon_{it}$
+represents the occasion-specific residual.
+
+### Level 2 (Between-person model)
+
+At Level 2, individual differences in the intercept
+are explained by between-person differences in stress,
+depressive symptoms, on-foot activity, and light exposure.
+
+The intercept, linear time slope, and quadratic time
+slope are allowed to vary across participants in the
+most general candidate model.
+
+$$
+\begin{aligned}
+\beta_{0i}={}&\gamma_{00}\\
+&+\gamma_{01}\text{Stress}_{BP,i}\\
+&+\gamma_{02}\text{Depression}_{BP,i}\\
+&+\gamma_{03}\text{Foot}_{BP,i}\\
+&+\gamma_{04}\text{Light}_{BP,i}\\
+&+u_{0i}\\
+\beta_{1i}={}&\gamma_{10}+u_{1i}\\
+\beta_{2i}={}&\gamma_{20}+u_{2i}\\
+\beta_{3i}={}&\gamma_{30}\\
+\beta_{4i}={}&\gamma_{40}\\
+\beta_{5i}={}&\gamma_{50}\\
+\beta_{6i}={}&\gamma_{60}
+\end{aligned}
+$$
+
+The random effects $u_{0i}$, $u_{1i}$, and $u_{2i}$
+represent individual deviations from the population
+intercept, linear time slope, and quadratic time slope,
+respectively.
+
+The within-person associations of the substantive
+predictors are assumed to be constant across participants.
+
+### Combined model
+
+Substituting the Level 2 equations into the Level 1
+model yields the following combined multilevel model.
+
+$$
+\begin{aligned}
+Y_{it}={}&\gamma_{00}\\
+&+\gamma_{10}\text{Time}_{it}\\
+&+\gamma_{20}\text{Time}_{it}^{2}\\
+&+\gamma_{30}\text{Stress}_{WP,it}\\
+&+\gamma_{40}\text{Depression}_{WP,it}\\
+&+\gamma_{50}\text{Foot}_{WP,it}\\
+&+\gamma_{60}\text{Light}_{WP,it}\\
+&+\gamma_{01}\text{Stress}_{BP,i}\\
+&+\gamma_{02}\text{Depression}_{BP,i}\\
+&+\gamma_{03}\text{Foot}_{BP,i}\\
+&+\gamma_{04}\text{Light}_{BP,i}\\
+&+u_{0i}\\
+&+u_{1i}\text{Time}_{it}\\
+&+u_{2i}\text{Time}_{it}^{2}\\
+&+\epsilon_{it}
+\end{aligned}
+$$
+
+This model distinguishes within-person fluctuations
+from between-person differences while allowing
+individual variation in linear and nonlinear
+sleep duration trajectories.
+
+### Random-effects distribution
+
+The random effects are assumed to follow a multivariate
+normal distribution with a mean vector of zero and
+variance-covariance matrix $\Sigma_u$.
+
+$$
+\begin{pmatrix}
+u_{0i}\\
+u_{1i}\\
+u_{2i}
+\end{pmatrix}
+\sim N_3
+\left(
+\begin{pmatrix}
+0\\
+0\\
+0
+\end{pmatrix},
+\begin{pmatrix}
+\sigma_{00} & \sigma_{01} & \sigma_{02}\\
+\sigma_{01} & \sigma_{11} & \sigma_{12}\\
+\sigma_{02} & \sigma_{12} & \sigma_{22}
+\end{pmatrix}
+\right)
+$$
+
+The diagonal elements represent random-effects
+variances, whereas the off-diagonal elements
+represent covariances between the random effects.
+
+Initially, the Level 1 residuals are assumed to be
+independent and normally distributed.
+
+$$
+\epsilon_{it}\sim N(0,\sigma_\epsilon^2)
+$$
+
+
+
+##Model Fitting Functions 
+
+```{r mlm-functions}
+
+
+# Define alternative random-effects structures.
+
+random_structures <- list(
+
+  RI = ~ 1,
+
+  L = ~ time_z,
+
+  Q = ~ time_z + time_z2,
+
+  LC = ~ time_z,
+
+  QC = ~ time_z + time_z2
+
+)
+
+# Define a general multilevel model fitting function.
+
+fit_model <- function(
+    fixed_formula,
+    random_type,
+    residual_type = "IND",
+    method = "REML"
+) {
+
+  # Check model specifications.
+
+  stopifnot(
+    random_type %in% names(random_structures),
+    residual_type %in% c(
+      "IND", "AR", "MA", "ARMA"
+    ),
+    method %in% c("ML", "REML")
+  )
+
+  # Specify the random-effects formula.
+
+  random_formula <- random_structures[[random_type]]
+
+  # Specify correlated or uncorrelated random effects.
+
+  random_matrix <- if (
+    random_type %in% c("LC", "QC")
+  ) {
+
+    nlme::pdSymm(random_formula)
+
+  } else {
+
+    nlme::pdDiag(random_formula)
+
+  }
+
+  # Specify the residual covariance structure.
+
+  correlation_structure <- switch(
+
+    residual_type,
+
+    IND = NULL,
+
+    AR = nlme::corAR1(
+      form = ~ time_days | id
+    ),
+
+    MA = nlme::corARMA(
+      p = 0,
+      q = 1,
+      form = ~ time_days | id
+    ),
+
+    ARMA = nlme::corARMA(
+      p = 1,
+      q = 1,
+      form = ~ time_days | id
+    )
+  )
+
+  # Estimate the multilevel model.
+
+  nlme::lme(
+
+    fixed = fixed_formula,
+
+    random = list(
+      id = random_matrix
+    ),
+
+    correlation = correlation_structure,
+
+    data = model_data,
+
+    method = method,
+
+    na.action = na.fail,
+
+    control = nlme::lmeControl(
+      maxIter = 200,
+      msMaxIter = 200,
+      msMaxEval = 500,
+      opt = "nlminb"
+    )
+  )
+}
+
+# Handle models that cannot be estimated.
+
+safe_fit <- function(...) {
+
+  tryCatch(
+
+    fit_model(...),
+
+    error = function(e) {
+
+      message(
+        "Model estimation failed: ",
+        conditionMessage(e)
+      )
+
+      return(NULL)
+
+    }
+  )
+}
+
+# Create a model comparison table.
+
+compare_models <- function(models) {
+
+  results <- lapply(
+
+    names(models),
+
+    function(name) {
+
+      m <- models[[name]]
+
+      if (is.null(m)) {
+
+        return(
+          data.frame(
+            Model = name,
+            Parameters = NA,
+            LogLikelihood = NA,
+            AIC = NA,
+            BIC = NA,
+            apVar_OK = FALSE
+          )
+        )
+      }
+
+      data.frame(
+
+        Model = name,
+
+        Parameters = attr(logLik(m), "df"),
+
+        LogLikelihood = as.numeric(logLik(m)),
+
+        AIC = AIC(m),
+
+        BIC = BIC(m),
+
+        apVar_OK = is.matrix(m$apVar)
+
+      )
+    }
+  )
+
+  results <- do.call(rbind, results)
+
+  if (any(is.finite(results$AIC))) {
+
+    results$Delta_AIC <-
+      results$AIC -
+      min(results$AIC, na.rm = TRUE)
+
+  }
+
+  results <- results[
+    order(results$AIC),
+  ]
+
+  rownames(results) <- NULL
+
+  return(results)
+}
+
+# Likelihood ratio test for nested models.
+
+lrt_test <- function(
+    reduced,
+    full,
+    boundary = FALSE
+) {
+
+  if (is.null(reduced) || is.null(full)) {
+
+    warning("One of the models could not be estimated.")
+
+    return(
+      data.frame(
+        LRT = NA_real_,
+        df = NA_real_,
+        p_value = NA_real_
+      )
+    )
+  }
+
+  # Check that both models use the same observations
+  # and estimation method.
+
+  stopifnot(
+    nobs(reduced) == nobs(full),
+    reduced$method == full$method,
+    identical(
+      rownames(reduced$groups),
+      rownames(full$groups)
+    )
+  )
+
+  # REML comparisons require identical fixed effects.
+
+  if (reduced$method == "REML") {
+
+    stopifnot(
+      identical(
+        names(nlme::fixef(reduced)),
+        names(nlme::fixef(full))
+      )
+    )
+  }
+
+  # Calculate likelihood ratio statistic.
+
+  LR <- 2 * (
+    as.numeric(logLik(full)) -
+    as.numeric(logLik(reduced))
+  )
+
+  df <- attr(logLik(full), "df") -
+    attr(logLik(reduced), "df")
+
+  if (LR < -0.00001 || df <= 0) {
+
+    warning("Check model nesting and convergence.")
+
+    return(
+      data.frame(
+        LRT = NA_real_,
+        df = df,
+        p_value = NA_real_
+      )
+    )
+  }
+
+  LR <- max(0, LR)
+
+  # Calculate the conventional LRT p-value.
+
+  p_value <- pchisq(
+    LR,
+    df = df,
+    lower.tail = FALSE
+  )
+
+  # Approximate mixture chi-square correction
+  # for adding one independent variance component.
+
+  if (boundary) {
+
+    stopifnot(df == 1)
+
+    p_value <- if (LR == 0) {
+      1
+    } else {
+      0.5 * p_value
+    }
+
+  }
+
+  return(
+    data.frame(
+      LRT = LR,
+      df = df,
+      p_value = p_value
+    )
+  )
+}
+
+
+
+```
+
+
+## Random Effect Structures with REML
+
+
+```{r mlm-random-effects}
+
+# Initially assume independent residuals.
+
+residual_type <- "IND"
+
+# Model 1: Random intercept.
+
+ri <- safe_fit(
+  full_quadratic_formula,
+  random_type = "RI",
+  residual_type = residual_type,
+  method = "REML"
+)
+
+# Model 2: Uncorrelated random linear slope.
+
+rs_linear <- safe_fit(
+  full_quadratic_formula,
+  random_type = "L",
+  residual_type = residual_type,
+  method = "REML"
+)
+
+# Model 3: Uncorrelated random quadratic slope.
+
+rs_quadratic <- safe_fit(
+  full_quadratic_formula,
+  random_type = "Q",
+  residual_type = residual_type,
+  method = "REML"
+)
+
+# Model 4: Correlated random linear slope.
+
+rs_linear_cor <- safe_fit(
+  full_quadratic_formula,
+  random_type = "LC",
+  residual_type = residual_type,
+  method = "REML"
+)
+
+# Model 5: Correlated random quadratic slope.
+
+rs_quadratic_cor <- safe_fit(
+  full_quadratic_formula,
+  random_type = "QC",
+  residual_type = residual_type,
+  method = "REML"
+)
+
+# Store all random-effects models.
+
+random_models <- list(
+
+  RI = ri,
+
+  L = rs_linear,
+
+  Q = rs_quadratic,
+
+  LC = rs_linear_cor,
+
+  QC = rs_quadratic_cor
+
+)
+
+# Compare model fit.
+
+random_comparison <- compare_models(
+  random_models
+)
+
+print(random_comparison)
+
+# Inspect random-effects variance components.
+
+for (name in names(random_models)) {
+
+  model <- random_models[[name]]
+
+  if (!is.null(model)) {
+
+    cat("\nModel:", name, "\n")
+
+    print(nlme::VarCorr(model))
+
+  }
+
+}
+
+```
+
+Model	Random effects	AIC	BIC
+RI	Intercept	29402.14	29488.89
+L	Linear slope, uncorrelated	29126.37	29219.79
+Q	Quadratic slope, uncorrelated	29000.81	29100.91
+LC	Linear slope, correlated	29124.38	29224.47
+QC	Quadratic slope, correlated	28991.16	29111.27
+
+Five alternative random-effects structures were estimated using restricted maximum likelihood (REML), while retaining the same loaded mean structure. The random intercept model (RI) exhibited the highest AIC and BIC values. Model fit improved substantially after introducing random linear and quadratic slopes. The correlated random quadratic slope model (QC) produced the lowest AIC (28991.16), whereas the uncorrelated random quadratic slope model (Q) produced the lowest BIC (29100.91). Both information criteria supported the inclusion of participant-specific quadratic time effects.
+
+Model 1 – Random intercept (RI)
+\[
+Y_{it}=\text{Fixed}_{it}+u_{0i}+\epsilon_{it}
+\]
+Model 2 – Uncorrelated random linear slope (L)
+\[
+Y_{it}=\text{Fixed}_{it}+u_{0i}+u_{1i}Time_{it}+\epsilon_{it}
+\]
+\[
+\operatorname{Cov}(u_{0i},u_{1i})=0
+\]
+Model 3 – Uncorrelated random quadratic slope (Q)
+\[
+\begin{aligned}
+Y_{it}={}&\text{Fixed}_{it}+u_{0i}\\
+&+u_{1i}Time_{it}+u_{2i}Time_{it}^2+\epsilon_{it}
+\end{aligned}
+\]
+
+Model 4 – Correlated random linear slope (LC)
+
+This model allows both the intercept and the linear
+time slope to vary across participants. In addition,
+the covariance between the random intercept and
+the random linear slope is freely estimated.
+
+$$
+\begin{aligned}
+Y_{it}={}&\text{Fixed}_{it}\\
+&+u_{0i}+u_{1i}\text{Time}_{it}\\
+&+\epsilon_{it}
+\end{aligned}
+$$
+
+The random effects follow a bivariate normal
+distribution.
+
+$$
+\begin{pmatrix}
+u_{0i}\\
+u_{1i}
+\end{pmatrix}
+\sim N_2
+\left(
+\begin{pmatrix}
+0\\
+0
+\end{pmatrix},
+\begin{pmatrix}
+\sigma_{00} & \sigma_{01}\\
+\sigma_{01} & \sigma_{11}
+\end{pmatrix}
+\right)
+$$
+
+Where $\sigma_{00}$ represents the random intercept
+variance, $\sigma_{11}$ represents the random linear
+slope variance, and $\sigma_{01}$ represents their
+covariance.
+
+The fixed quadratic time effect remains in the model,
+allowing for a common quadratic trend across participants.
+
+Model 5 – Correlated random quadratic slope (QC)
+
+This model allows the intercept, linear time slope,
+and quadratic time slope to vary across participants.
+
+All three covariances between the random effects
+are freely estimated.
+
+$$
+\begin{aligned}
+Y_{it}={}&\text{Fixed}_{it}\\
+&+u_{0i}\\
+&+u_{1i}\text{Time}_{it}\\
+&+u_{2i}\text{Time}_{it}^{2}\\
+&+\epsilon_{it}
+\end{aligned}
+$$
+
+The random effects follow a multivariate normal
+distribution.
+
+$$
+\begin{pmatrix}
+u_{0i}\\
+u_{1i}\\
+u_{2i}
+\end{pmatrix}
+\sim N_3
+\left(
+\begin{pmatrix}
+0\\
+0\\
+0
+\end{pmatrix},
+\begin{pmatrix}
+\sigma_{00} & \sigma_{01} & \sigma_{02}\\
+\sigma_{01} & \sigma_{11} & \sigma_{12}\\
+\sigma_{02} & \sigma_{12} & \sigma_{22}
+\end{pmatrix}
+\right)
+$$
+
+The diagonal elements represent the variances of the
+random intercept, linear slope, and quadratic slope.
+
+The off-diagonal elements represent the covariances
+between these random effects.
+
+This specification allows participants to differ in
+their expected sleep duration, linear rates of change,
+and curvature of their sleep trajectories.
+
+## LR Tests For Random Effects
+
+```{r mlm-random-lrt}
+
+# Test 1: Is a random quadratic slope necessary?
+
+test_random_quadratic <- lrt_test(
+  rs_linear,
+  rs_quadratic,
+  boundary = TRUE
+)
+
+# Test 2: Is a random linear slope necessary?
+
+test_random_linear <- lrt_test(
+  ri,
+  rs_linear,
+  boundary = TRUE
+)
+
+# Test 3: Is the intercept-linear slope
+# covariance necessary?
+
+test_linear_covariance <- lrt_test(
+  rs_linear,
+  rs_linear_cor
+)
+
+# Test 4: Are the random-effects covariances
+# necessary in the quadratic model?
+
+test_quadratic_covariance <- lrt_test(
+  rs_quadratic,
+  rs_quadratic_cor
+)
+
+# Combine all LRT results.
+
+random_lrt_results <- rbind(
+
+  Random_quadratic_slope =
+    test_random_quadratic,
+
+  Random_linear_slope =
+    test_random_linear,
+
+  Linear_covariance =
+    test_linear_covariance,
+
+  Quadratic_covariances =
+    test_quadratic_covariance
+
+)
+
+print(random_lrt_results)
+
+```
+
+
+
+Random quadratic slope: 
+\[
+H_0:\sigma_{u_2}^2=0
+\]
+\[
+H_1:\sigma_{u_2}^2>0
+\]
+
+H0: The variance of the random quadratic slope is equal to zero.
+
+H1: The variance of the random quadratic slope is greater than zero.
+
+The boundary-adjusted likelihood ratio test indicated that the inclusion of a random quadratic slope significantly improved model fit (LR = 127.56, p < .001). The null hypothesis was rejected, providing evidence that participants differed in the curvature of their sleep duration trajectories.
+
+Random linear slope:
+\[
+H_0:\sigma_{u_1}^2=0
+\]
+\[
+H_1:\sigma_{u_1}^2>0
+\]
+
+H0: The variance of the random linear slope is equal to zero.
+
+H1: The variance of the random linear slope is greater than zero.
+
+The inclusion of a random linear slope significantly improved model fit (LR = 277.78, p < .001). This finding indicates substantial individual differences in the linear rate of change in sleep duration over time.
+
+Linear covariance:
+\[
+H_0:\operatorname{Cov}(u_0,u_1)=0
+\]
+\[
+H_1:\operatorname{Cov}(u_0,u_1)\neq0
+\]
+
+H0: The covariance between the random intercept and random linear slope is zero.
+
+H1: The covariance between the random intercept and random linear slope differs from zero.
+
+Estimating the covariance between the random intercept and random linear slope significantly improved model fit, χ²(1) = 3.99, p = .046. This result suggests an association between individual differences in expected sleep duration at the centered time point and individual linear rates of change.
+
+Quadratic covariances (random effect covariance):
+\[
+H_0:\sigma_{01}=\sigma_{02}=\sigma_{12}=0
+\]
+\[
+H_1:\text{At least one covariance differs from zero.}
+\]
+
+H0: All covariances between the random intercept, random linear slope, and random quadratic slope are equal to zero.
+
+H1: At least one of these covariances differs from zero.
+
+Allowing the random effects to covary significantly improved model fit, χ²(3) = 15.66, p = .0013. The results supported estimating the covariance structure among the random intercept, linear slope, and quadratic slope.
+
+Intercept-slope covariance (L vs. LC) (linear covariance)
+
+$$
+H_0:\sigma_{01}=0
+$$
+
+$$
+H_1:\sigma_{01}\neq0
+$$
+
+H0: The covariance between the random intercept
+and the random linear slope is zero.
+
+H1: The covariance between the random intercept
+and the random linear slope differs from zero.
+
+Allowing the intercept and linear slope to covary
+significantly improved model fit
+($\chi^2(1)=3.99$, $p=.0457$).
+
+The null hypothesis was rejected.
+
+
+```{r mlm-select-random}
+
+# Available options:
+# RI = Random intercept
+# L  = Uncorrelated random linear slope
+# Q  = Uncorrelated random quadratic slope
+# LC = Correlated random linear slope
+# QC = Correlated random quadratic slope
+
+# Change after inspecting the LRT results.
+
+selected_random <- "QC"
+
+stopifnot(
+  !is.null(random_models[[selected_random]])
+)
+
+print(selected_random)
+
+summary(
+  random_models[[selected_random]]
+)
+
+```
+Based on the likelihood ratio tests and AIC, the correlated random quadratic slope model was provisionally selected. Although BIC favored the uncorrelated quadratic model, allowing the random effects to covary significantly improved model fit. The selected structure accommodates individual differences in expected sleep duration, linear change, and nonlinear 
+
+The likelihood ratio tests supported the inclusion
+of both random linear and random quadratic slopes.
+
+Allowing the random effects to covary further improved
+model fit. The correlated random quadratic slope model
+(QC) exhibited the lowest AIC (28991.16), whereas the
+uncorrelated quadratic model (Q) exhibited the lowest
+BIC (29100.91).
+
+Based on the likelihood ratio tests and AIC, the QC
+model was provisionally selected for subsequent
+comparisons of residual covariance structures.
+
+##Residual Covariance Structures Using REML
+
+```{r mlm-residual-structures}
+# Verify selected random-effects structure
+
+print(selected_random)
+
+stopifnot(
+  identical(selected_random, "QC")
+)
+
+# Model 1: Independent residuals.
+
+model.arma00 <- safe_fit(
+  full_quadratic_formula,
+  random_type = selected_random,
+  residual_type = "IND",
+  method = "REML"
+)
+
+# Model 2: Autoregressive structure AR(1).
+
+model.arma10 <- safe_fit(
+  full_quadratic_formula,
+  random_type = selected_random,
+  residual_type = "AR",
+  method = "REML"
+)
+
+# Model 3: Moving average structure MA(1).
+
+model.arma01 <- safe_fit(
+  full_quadratic_formula,
+  random_type = selected_random,
+  residual_type = "MA",
+  method = "REML"
+)
+
+# Model 4: ARMA(1,1) structure.
+
+model.arma11 <- safe_fit(
+  full_quadratic_formula,
+  random_type = selected_random,
+  residual_type = "ARMA",
+  method = "REML"
+)
+
+# Store residual covariance models.
+
+residual_models <- list(
+
+  IND = model.arma00,
+
+  AR = model.arma10,
+
+  MA = model.arma01,
+
+  ARMA = model.arma11
+
+)
+
+# Compare information criteria.
+
+residual_comparison <- compare_models(
+  residual_models
+)
+
+print(residual_comparison)
+
+# Inspect estimated correlation parameters.
+
+for (name in c("AR", "MA", "ARMA")) {
+
+  model <- residual_models[[name]]
+
+  if (!is.null(model)) {
+
+    cat("\nResidual structure:", name, "\n")
+
+    print(
+      coef(
+        model$modelStruct$corStruct,
+        unconstrained = FALSE
+      )
+    )
+
+  }
+
+}
+
+# LR Tests for Residual Structure
+
+residual_lrt_results <- rbind(
+
+  Independent_vs_AR1 = lrt_test(
+    model.arma00,
+    model.arma10
+  ),
+
+  Independent_vs_MA1 = lrt_test(
+    model.arma00,
+    model.arma01
+  ),
+
+  AR1_vs_ARMA11 = lrt_test(
+    model.arma10,
+    model.arma11
+  ),
+
+  MA1_vs_ARMA11 = lrt_test(
+    model.arma01,
+    model.arma11
+  )
+
+)
+
+print(residual_lrt_results)
+
+# Verify residual covariance model comparisons
+
+AIC(
+  model.arma00,
+  model.arma10,
+  model.arma01,
+  model.arma11
+)
+
+BIC(
+  model.arma00,
+  model.arma10,
+  model.arma01,
+  model.arma11
+)
+
+# Check model specifications
+
+residual_check <- list(
+  IND = model.arma00,
+  AR = model.arma10,
+  MA = model.arma01,
+  ARMA = model.arma11
+)
+
+print(compare_models(residual_check))
+
+# Check estimation method and sample size
+
+print(sapply(residual_check, function(m) m$method))
+
+print(sapply(residual_check, nobs))
+
+# Check fixed-effects formulas
+
+print(lapply(residual_check, formula))
+
+# Check random-effects structures
+
+for (name in names(residual_check)) {
+
+  cat("\nModel:", name, "\n")
+
+  print(VarCorr(residual_check[[name]]))
+
+}
+
+# Check correlation parameters
+
+for (name in c("AR", "MA", "ARMA")) {
+
+  cat("\nModel:", name, "\n")
+
+  print(
+    coef(
+      residual_check[[name]]$modelStruct$corStruct,
+      unconstrained = FALSE
+    )
+  )
+
+}
+
+```
+### Comparison of Residual Covariance Structures
+
+Four alternative residual covariance structures were compared
+using restricted maximum likelihood (REML), while keeping the
+fixed-effects structure and the correlated quadratic random-effects
+structure (QC) constant.
+
+All four models were estimated using the same 5,853 observations
+from 60 participants.
+
+The ARMA(1,1) model yielded the lowest AIC (28211.80) and
+BIC (28345.25), followed by the AR(1) model (AIC = 28237.67,
+BIC = 28364.45).
+
+The independent residual model exhibited the highest AIC
+(28991.16) and BIC (29111.27), indicating that accounting for
+residual serial dependence substantially improved model fit.
+
+The estimated autoregressive parameter of the AR(1) model
+was $\hat{\phi} = 0.7123$, indicating substantial positive
+residual autocorrelation between consecutive calendar days.
+
+However, the estimated moving-average parameters for both
+the MA(1) model ($\hat{\theta} = 0.9994$) and the ARMA(1,1)
+model ($\hat{\theta} = 0.9990$) were extremely close to the
+invertibility boundary of 1.
+
+Furthermore, the approximate variance-covariance matrices
+of the estimated variance and correlation parameters could
+not be reliably obtained for either of these models
+(`apVar_OK = FALSE`), raising concerns regarding numerical
+stability and parameter uncertainty.
+
+### Likelihood Ratio Tests for Residual Covariance Structures
+
+Likelihood ratio tests (LRTs) were conducted to determine
+whether incorporating additional residual correlation
+parameters significantly improved model fit.
+
+Only nested models were compared using likelihood ratio tests.
+Since the AR(1) and MA(1) models are non-nested, their relative
+fit was evaluated using information criteria and residual
+diagnostics.
+
+#### Hypothesis 1 — Independent vs AR(1)
+
+$$
+H_0: \phi = 0
+$$
+
+$$
+H_1: \phi \neq 0
+$$
+
+Under the null hypothesis, residuals are independent across
+measurement occasions. Under the alternative hypothesis,
+residuals exhibit first-order autoregressive dependence.
+
+The inclusion of a first-order autoregressive parameter
+significantly improved model fit compared with the independent
+residual structure ($\chi^2(1) = 755.49$, $p < .001$).
+
+Therefore, the null hypothesis was rejected, providing evidence
+of significant autoregressive dependence in the residuals.
+
+#### Hypothesis 2 — Independent vs MA(1)
+
+$$
+H_0: \theta = 0
+$$
+
+$$
+H_1: \theta \neq 0
+$$
+
+Under the null hypothesis, residuals are independent across
+measurement occasions. Under the alternative hypothesis,
+residuals exhibit first-order moving-average dependence.
+
+The inclusion of a first-order moving-average parameter
+significantly improved model fit compared with the independent
+residual structure ($\chi^2(1) = 44.77$, $p < .001$).
+
+Therefore, the null hypothesis was rejected. However, the
+estimated moving-average parameter was close to the
+invertibility boundary, requiring cautious interpretation.
+
+#### Hypothesis 3 — AR(1) vs ARMA(1,1)
+
+$$
+H_0: \theta = 0
+$$
+
+$$
+H_1: \theta \neq 0
+$$
+
+Under the null hypothesis, the first-order autoregressive
+structure is sufficient to describe residual dependence.
+Under the alternative hypothesis, an additional moving-average
+parameter is required.
+
+Adding a moving-average parameter to the AR(1) model
+significantly improved model fit
+($\chi^2(1) = 27.87$, $p < .001$).
+
+Therefore, the null hypothesis was rejected, indicating that
+the ARMA(1,1) model provided a significantly better fit
+according to the likelihood ratio test.
+
+#### Hypothesis 4 — MA(1) vs ARMA(1,1)
+
+$$
+H_0: \phi = 0
+$$
+
+$$
+H_1: \phi \neq 0
+$$
+
+Under the null hypothesis, the first-order moving-average
+structure is sufficient to describe residual dependence.
+Under the alternative hypothesis, an additional autoregressive
+parameter is required.
+
+Adding an autoregressive parameter to the MA(1) model
+significantly improved model fit
+($\chi^2(1) = 738.59$, $p < .001$).
+
+Therefore, the null hypothesis was rejected, indicating that
+incorporating autoregressive dependence substantially
+improved model fit.
+
+### Summary of Residual Covariance Model Comparisons
+
+Overall, both the information criteria and the likelihood
+ratio tests favored the ARMA(1,1) residual covariance
+structure.
+
+However, the near-boundary estimates of the moving-average
+parameters and the inability to obtain reliable approximate
+variance-covariance matrices for the MA(1) and ARMA(1,1)
+models raised concerns regarding parameter estimation
+stability. Consequently, likelihood ratio tests involving
+these models should be interpreted with caution.
+
+The AR(1) model substantially improved model fit compared
+with the independent residual model and exhibited more
+favorable estimation diagnostics.
+
+Therefore, the AR(1) model was considered a suitable
+candidate for subsequent analyses. The final selection
+of the residual covariance structure was further evaluated
+by examining the remaining autocorrelation in the normalized
+residuals.
+
+##Remaining Residual Autocorrelation
+
+```{r mlm-autocorrelation}
+
+# Identify consecutive calendar days
+# within the same participant.
+
+consecutive_days <- which(
+
+  diff(as.integer(model_data$id)) == 0 &
+
+  diff(model_data$time_days) == 1
+
+)
+
+# Report the number of consecutive-day pairs.
+
+length(consecutive_days)
+
+# Calculate lag-1 residual correlation.
+
+lag1_correlation <- function(model) {
+
+  if (
+    is.null(model) ||
+    length(consecutive_days) < 3
+  ) {
+
+    return(NA_real_)
+
+  }
+
+  normalized_residuals <- as.numeric(
+    residuals(
+      model,
+      type = "normalized"
+    )
+  )
+
+  cor(
+
+    normalized_residuals[consecutive_days],
+
+    normalized_residuals[consecutive_days + 1],
+
+    use = "complete.obs"
+
+  )
+}
+
+# Compare residual autocorrelation.
+
+autocorrelation_results <- data.frame(
+
+  Model = names(residual_models),
+
+  Lag1_correlation = sapply(
+    residual_models,
+    lag1_correlation
+  ),
+
+  row.names = NULL
+
+)
+
+print(autocorrelation_results)
+
+# ACF plots of normalized residuals.
+
+for (name in names(residual_models)) {
+
+  model <- residual_models[[name]]
+
+  if (!is.null(model)) {
+
+    print(
+
+      plot(
+
+        nlme::ACF(
+          model,
+          resType = "normalized",
+          maxLag = 20
+        ),
+
+        alpha = 0.05,
+
+        main = paste(
+          "Normalized Residual ACF -",
+          name
+        )
+
+      )
+
+    )
+
+  }
+
+}
+
+```
+
+### Examination of Remaining Residual Autocorrelation
+
+To evaluate whether the alternative residual covariance
+structures adequately accounted for serial dependence,
+normalized residuals were extracted from each fitted model.
+
+Since measurement occasions were irregularly spaced,
+lag-one residual correlations were calculated using only
+observations from the same participant that were separated
+by exactly one calendar day.
+
+A total of 72 consecutive-day observation pairs were
+identified.
+
+Under an adequately specified residual covariance
+structure, the correlation between normalized residuals
+is expected to be approximately zero.
+
+The independent residual model exhibited substantial
+positive autocorrelation between consecutive calendar
+days ($r_1 = 0.776$), suggesting that the assumption of
+conditionally independent residuals was inadequate.
+
+The MA(1) model reduced the remaining autocorrelation
+to $r_1 = 0.401$. However, considerable positive residual
+dependence remained.
+
+The ARMA(1,1) model further reduced the remaining
+autocorrelation, resulting in a small negative correlation
+of $r_1 = -0.109$.
+
+The AR(1) model produced the smallest absolute lag-one
+residual correlation ($r_1 = 0.074$), suggesting that
+it adequately captured much of the short-term serial
+dependence in sleep duration.
+
+However, given the limited number of consecutive-day
+observation pairs, these results should be interpreted
+cautiously and considered alongside the remaining
+residual diagnostics.
+
+### Visual Inspection of the Autocorrelation Functions
+
+Autocorrelation function (ACF) plots of the normalized
+residuals were examined to assess whether serial dependence
+remained across multiple observation lags.
+
+The independent residual model exhibited positive
+autocorrelation at shorter lags, indicating that the
+temporal dependence between repeated measurements was
+insufficiently accounted for.
+
+The MA(1) model reduced the magnitude of the residual
+autocorrelation, although positive short-term dependence
+remained.
+
+Both the AR(1) and ARMA(1,1) models substantially reduced
+the observed serial dependence. Some negative
+autocorrelation remained at the first observation lag,
+whereas autocorrelations at subsequent lags were generally
+close to zero.
+
+Because measurement occasions were irregularly spaced,
+the observation-based lags represented in the ACF plots
+did not necessarily correspond to consecutive calendar
+days.
+
+Consequently, the ACF plots and the consecutive-day
+residual correlations provided complementary information
+regarding the adequacy of the alternative residual
+covariance structures.
+
+### Selection of the Residual Covariance Structure
+
+Although the ARMA(1,1) model yielded the lowest AIC and
+BIC and was supported by the likelihood ratio tests,
+the estimated moving-average parameter was extremely
+close to the invertibility boundary
+($\hat{\theta} = 0.999$).
+
+Furthermore, a reliable approximate variance-covariance
+matrix for the variance and correlation parameter
+estimates could not be obtained.
+
+The AR(1) model substantially improved model fit compared
+with the independent residual model, exhibited more
+favorable estimation diagnostics and produced the
+smallest absolute residual correlation between consecutive
+calendar days.
+
+Considering model fit, parameter estimation stability,
+parsimony and residual diagnostics, the AR(1) structure
+was retained as the working residual covariance structure
+for subsequent analyses.
+
+### Mathematical Specification of the AR(1) Structure
+
+Under the first-order autoregressive residual covariance
+structure, the covariance between two residuals from
+the same participant depends on the temporal distance
+between the corresponding measurement occasions.
+
+$$
+\operatorname{Cov}(\epsilon_{it},\epsilon_{is})
+=
+\sigma_\epsilon^2\phi^{|t-s|}
+$$
+
+where $\sigma_\epsilon^2$ represents the residual variance,
+$\phi$ represents the first-order autoregressive parameter,
+and $|t-s|$ represents the absolute difference in calendar
+days between two measurement occasions.
+
+The estimated autoregressive parameter was
+
+$$
+\widehat{\phi}=0.7123
+$$
+
+and the estimated residual variance was
+
+$$
+\widehat{\sigma}_\epsilon^2=8.5827.
+$$
+
+Consequently, the estimated residual covariance function
+was given by
+
+$$
+\widehat{\operatorname{Cov}}
+(\epsilon_{it},\epsilon_{is})
+=
+8.5827(0.7123)^{|t-s|}.
+$$
+
+For illustration, the residual covariance matrix for
+four consecutive calendar days can be expressed as
+
+$$
+\mathbf{R}_i=
+\sigma_\epsilon^2
+\begin{pmatrix}
+1 & \phi & \phi^2 & \phi^3\\
+\phi & 1 & \phi & \phi^2\\
+\phi^2 & \phi & 1 & \phi\\
+\phi^3 & \phi^2 & \phi & 1
+\end{pmatrix}.
+$$
+
+The estimated residual correlation was approximately
+0.712 for observations separated by one day, 0.507
+for observations separated by two days and 0.361
+for observations separated by three days.
+
+These findings indicate that residual dependence
+decreases exponentially as the temporal distance
+between measurement occasions increases.
+
+
+##Residual Covariance Structure
+
+```{r mlm-select-residual}
+
+# Available options:
+# IND  = Independent residuals
+# AR   = AR(1)
+# MA   = MA(1)
+# ARMA = ARMA(1,1)
+
+# Change after inspecting model comparisons.
+
+selected_residual <- "AR"
+
+stopifnot(
+  !is.null(residual_models[[selected_residual]])
+)
+
+print(selected_residual)
+
+summary(
+  residual_models[[selected_residual]]
+)
+
+```
+### Full Model with Correlated Quadratic Random Effects and AR(1) Residuals
+
+Following the selection of the working residual covariance
+structure, the full multilevel model was estimated using
+restricted maximum likelihood (REML).
+
+The model included a random intercept, a random linear
+time slope and a random quadratic time slope, with all
+random-effect covariances freely estimated.
+
+An AR(1) residual covariance structure was incorporated
+to account for serial dependence between repeated
+measurements within participants.
+
+The model was estimated using 5,853 observations from
+60 participants and yielded an AIC of 28237.67, a BIC
+of 28364.45 and a restricted log-likelihood of -14099.83.
+
+### Interpretation of Random Effects
+
+The estimated variance of the random intercept was
+6.686 (SD = 2.586), indicating substantial between-person
+variability in expected sleep duration at the centered
+time point, conditional on the included predictors.
+
+The estimated variance of the random linear time slope
+was 0.761 (SD = 0.872), suggesting that participants
+differed in their rates of change in sleep duration
+at the centered time point.
+
+The variance of the random quadratic time slope was
+0.462 (SD = 0.680), indicating individual differences
+in the curvature of sleep duration trajectories over time.
+
+These results suggest that participants differed in
+both their expected levels of sleep duration and their
+temporal patterns of change.
+
+The estimated residual variance was 8.583 (SD = 2.930),
+representing the remaining within-person variability
+in sleep duration after accounting for the fixed and
+random effects.
+
+### Correlations Between Random Effects
+
+The estimated correlation between the random intercept
+and the random linear slope was positive
+($\hat{\rho}_{01} = 0.354$), indicating that participants
+with higher expected sleep duration at the centered time
+point tended to exhibit more positive linear rates of
+change at that point.
+
+A negative correlation was observed between the random
+intercept and the random quadratic slope
+($\hat{\rho}_{02} = -0.572$), suggesting that participants
+with higher expected sleep duration tended to exhibit
+more negative quadratic time coefficients.
+
+The correlation between the random linear and quadratic
+slopes was also negative ($\hat{\rho}_{12} = -0.345$),
+indicating that more positive linear slopes tended to
+be associated with more negative quadratic coefficients.
+
+These correlations describe the estimated relationships
+between individual-specific trajectory parameters.
+
+### Estimated Random-Effects Distribution
+
+The random effects were assumed to follow a multivariate
+normal distribution with a zero mean vector and an
+unstructured variance-covariance matrix.
+
+$$
+\begin{pmatrix}
+u_{0i}\\
+u_{1i}\\
+u_{2i}
+\end{pmatrix}
+\sim
+N_3
+\left(
+\begin{pmatrix}
+0\\
+0\\
+0
+\end{pmatrix},
+\begin{pmatrix}
+\sigma_{u_0}^{2} & \sigma_{01} & \sigma_{02}\\
+\sigma_{01} & \sigma_{u_1}^{2} & \sigma_{12}\\
+\sigma_{02} & \sigma_{12} & \sigma_{u_2}^{2}
+\end{pmatrix}
+\right)
+$$
+
+Based on the estimated standard deviations and correlations,
+the approximate random-effects variance-covariance matrix
+was given by
+
+$$
+\widehat{\mathbf{G}}=
+\begin{pmatrix}
+6.686 & 0.798 & -1.006\\
+0.798 & 0.761 & -0.205\\
+-1.006 & -0.205 & 0.462
+\end{pmatrix}.
+$$
+
+The non-zero estimated covariances reflect the associations
+between individual differences in expected sleep duration,
+linear change and quadratic curvature.
+
+### Preliminary Interpretation of Fixed Effects
+
+The estimated intercept was 9.799 hours, representing
+the expected sleep duration at the centered time point
+when all standardized predictors and random effects
+were equal to zero.
+
+Neither the linear time coefficient
+($\hat{\beta} = -0.078$, $p = .566$) nor the quadratic
+time coefficient ($\hat{\beta} = 0.017$, $p = .882$)
+was statistically significant.
+
+Within-person on-foot activity exhibited a significant
+negative association with sleep duration
+($\hat{\beta} = -0.376$, $p < .001$).
+
+An increase in on-foot activity relative to a participant's
+own average, equivalent to one standard deviation of the
+original activity variable, was associated with approximately
+22.6 minutes less sleep, holding the remaining predictors
+constant.
+
+Between-person mean light exposure also exhibited a
+negative association with sleep duration
+($\hat{\beta} = -1.481$, $p = .045$). Participants with
+higher average light exposure tended to have shorter
+sleep duration.
+
+The remaining substantive predictor coefficients were
+not statistically significant at the 5% significance level.
+
+These findings were considered preliminary, as formal
+fixed-effects selection was subsequently conducted using
+maximum likelihood estimation and likelihood ratio tests.
+
+### Preliminary Examination of Standardized Residuals
+
+The standardized within-group residuals ranged from
+-3.921 to 4.744, with a median of -0.152.
+
+Although the residual median was relatively close to zero,
+some standardized residuals exceeded an absolute value
+of three, suggesting the presence of potentially unusual
+observations.
+
+Further assessment of residual normality, homoscedasticity
+and potentially influential observations is required
+following final model selection.
+
+## Re-evaluate The Random-Effects Structure
+
+```{r mlm-random-recheck}
+
+# Estimate all random-effects candidates under
+# the selected residual covariance structure.
+
+random_recheck <- lapply(
+
+  names(random_structures),
+
+  function(random_type) {
+
+    safe_fit(
+
+      full_quadratic_formula,
+
+      random_type = random_type,
+
+      residual_type = selected_residual,
+
+      method = "REML"
+
+    )
+  }
+)
+
+names(random_recheck) <- names(random_structures)
+
+# Compare information criteria.
+
+print(
+  compare_models(random_recheck)
+)
+
+# Inspect variance components.
+
+for (name in names(random_recheck)) {
+
+  model <- random_recheck[[name]]
+
+  if (!is.null(model)) {
+
+    cat("\nModel:", name, "\n")
+
+    print(nlme::VarCorr(model))
+
+  }
+
+}
+
+# Repeat random-effects likelihood ratio tests.
+
+random_recheck_lrt <- rbind(
+
+  Random_quadratic_slope = lrt_test(
+    random_recheck$L,
+    random_recheck$Q,
+    boundary = TRUE
+  ),
+
+  Random_linear_slope = lrt_test(
+    random_recheck$RI,
+    random_recheck$L,
+    boundary = TRUE
+  ),
+
+  Linear_covariance = lrt_test(
+    random_recheck$L,
+    random_recheck$LC
+  ),
+
+  Quadratic_covariances = lrt_test(
+    random_recheck$Q,
+    random_recheck$QC
+  )
+
+)
+
+print(random_recheck_lrt)
+# Confirm the selected covariance structures
+
+print(selected_random)
+
+print(selected_residual)
+
+```
+## Re-evaluation of the Random-Effects Structure Under AR(1)
+
+The initial random-effects structure was selected under
+the assumption of independent residuals.
+
+Following the incorporation of the AR(1) residual covariance
+structure, the random-effects structure was reassessed to
+determine whether the previously identified sources of
+between-person variability remained necessary.
+
+Both random effects and residual autocorrelation contribute
+to the dependence between repeated measurements within
+participants. Consequently, accounting for residual serial
+dependence may affect the estimated random-effect variances
+and covariances.
+
+All five candidate random-effects structures were therefore
+re-estimated using restricted maximum likelihood (REML),
+while keeping the full fixed-effects structure and the
+AR(1) residual covariance structure constant.
+
+### Comparison of Model Fit
+
+Among the five candidate random-effects structures,
+the correlated quadratic random slope model (QC)
+yielded the lowest AIC (28237.67) and the highest
+restricted log-likelihood (-14099.83).
+
+The uncorrelated quadratic random slope model (Q)
+yielded the lowest BIC (28353.25), indicating a preference
+for the more parsimonious quadratic random-effects
+structure according to this criterion.
+
+The difference in AIC between the Q and QC models
+was 8.82, providing support for the inclusion of
+random-effect covariances.
+
+All five candidate models returned usable approximate
+variance-covariance matrices for the estimated variance
+and correlation parameters.
+
+Given the discrepancy between AIC and BIC, likelihood
+ratio tests were additionally examined to assess whether
+the inclusion of random slopes and covariance parameters
+significantly improved model fit.
+
+#### Hypothesis 1 — Random Quadratic Slope (L vs Q)
+
+$$
+H_0:\sigma_{u_2}^{2}=0
+$$
+
+$$
+H_1:\sigma_{u_2}^{2}>0
+$$
+
+The null hypothesis assumes that the quadratic time
+coefficient is constant across participants.
+
+The alternative hypothesis assumes that participants
+differ in the curvature of their sleep duration
+trajectories.
+
+The inclusion of a random quadratic slope significantly
+improved model fit (LR = 19.81, $p < .001$).
+
+Therefore, the null hypothesis was rejected, indicating
+significant between-person variability in quadratic
+time trajectories even after accounting for residual
+autocorrelation.
+
+#### Hypothesis 2 — Random Linear Slope (RI vs L)
+
+$$
+H_0:\sigma_{u_1}^{2}=0
+$$
+
+$$
+H_1:\sigma_{u_1}^{2}>0
+$$
+
+The null hypothesis assumes that the linear time
+coefficient is constant across participants.
+
+The alternative hypothesis assumes that participants
+differ in their linear rates of change in sleep duration.
+
+The inclusion of a random linear slope significantly
+improved model fit (LR = 65.94, $p < .001$).
+
+Therefore, the null hypothesis was rejected, providing
+evidence of significant individual differences in
+linear time coefficients after accounting for residual
+autocorrelation.
+
+#### Hypothesis 3 — Covariance Between the Random Intercept and Linear Slope (L vs LC)
+
+$$
+H_0:\sigma_{01}=0
+$$
+
+$$
+H_1:\sigma_{01}\neq0
+$$
+
+The null hypothesis assumes that the random intercept
+and the random linear slope are uncorrelated.
+
+The alternative hypothesis allows a non-zero covariance
+between the random intercept and the random linear slope.
+
+Allowing this covariance to be freely estimated
+significantly improved model fit
+($\chi^2(1)=4.36$, $p=.037$).
+
+Therefore, the null hypothesis was rejected, suggesting
+that individual differences in expected sleep duration
+were associated with individual differences in linear
+rates of change within the random linear slope model.
+
+#### Hypothesis 4 — Covariances Between Random Effects (Q vs QC)
+
+$$
+H_0:\sigma_{01}=\sigma_{02}=\sigma_{12}=0
+$$
+
+$$
+H_1:\text{At least one covariance differs from zero.}
+$$
+
+The null hypothesis assumes that the random intercept,
+random linear slope and random quadratic slope are
+mutually uncorrelated.
+
+The alternative hypothesis allows the three covariance
+parameters to be freely estimated.
+
+Allowing the random effects to covary significantly
+improved model fit compared with the diagonal quadratic
+random-effects structure
+($\chi^2(3)=14.82$, $p=.002$).
+
+Therefore, the null hypothesis was rejected, providing
+evidence that at least one of the random-effect
+covariances differed from zero.
+
+These findings support the inclusion of an unstructured
+random-effects variance-covariance matrix.
+
+#### Hypothesis 4 — Covariances Between Random Effects (Q vs QC)
+
+$$
+H_0:\sigma_{01}=\sigma_{02}=\sigma_{12}=0
+$$
+
+$$
+H_1:\text{At least one covariance differs from zero.}
+$$
+
+The null hypothesis assumes that the random intercept,
+random linear slope and random quadratic slope are
+mutually uncorrelated.
+
+The alternative hypothesis allows the three covariance
+parameters to be freely estimated.
+
+Allowing the random effects to covary significantly
+improved model fit compared with the diagonal quadratic
+random-effects structure
+($\chi^2(3)=14.82$, $p=.002$).
+
+Therefore, the null hypothesis was rejected, providing
+evidence that at least one of the random-effect
+covariances differed from zero.
+
+These findings support the inclusion of an unstructured
+random-effects variance-covariance matrix.
+
+### Comparison with the Initial Random-Effects Selection
+
+Compared with the initial analysis assuming independent
+residuals, the likelihood ratio statistics associated
+with the random linear and quadratic slopes decreased
+after incorporating the AR(1) residual covariance
+structure.
+
+Nevertheless, both random slope variance components
+remained statistically significant.
+
+Furthermore, the inclusion of the random-effect
+covariances continued to significantly improve model fit.
+
+These findings indicate that individual differences
+in sleep duration trajectories remained evident after
+accounting for within-person residual autocorrelation.
+
+### Selection of the Random-Effects Structure
+
+The likelihood ratio tests supported the inclusion of
+both random linear and random quadratic slopes after
+accounting for residual autocorrelation.
+
+Furthermore, allowing the random effects to covary
+significantly improved model fit compared with the
+diagonal quadratic random-effects structure.
+
+Although BIC favored the more parsimonious Q model,
+the QC model exhibited the lowest AIC and was supported
+by the likelihood ratio tests.
+
+Consequently, the correlated quadratic random-effects
+structure (QC), combined with an AR(1) residual covariance
+structure, was retained for subsequent fixed-effects
+selection.
+
+The selected covariance specification accounts for
+individual differences in expected sleep duration,
+linear rates of change and quadratic curvature, as well
+as serial dependence between repeated measurements
+within participants.
+
+
+## Fixed Effects Selection Using ML
+
+
+Following the selection of the random-effects and residual
+covariance structures, the next step involved determining
+the appropriate fixed-effects specification.
+
+The correlated quadratic random-effects structure (QC)
+and the AR(1) residual covariance structure were retained
+across all candidate models.
+
+Since restricted likelihood values are not directly
+comparable across models with different fixed-effects
+specifications, all candidate models were estimated using
+maximum likelihood (ML).
+
+The objective was to determine whether a quadratic
+population-level time effect was necessary and whether
+the inclusion of the substantive within-person and
+between-person predictors significantly improved model fit.
+
+```{r mlm-fixed-effects}
+
+
+# Check the selected covariance structure.
+
+print(selected_random)
+
+print(selected_residual)
+
+stopifnot(
+  !is.null(random_recheck[[selected_random]])
+)
+
+# Model 1: Time-only linear model.
+
+model_time_linear <- fit_model(
+
+  fixed_formula = sleep_duration ~ time_z,
+
+  random_type = selected_random,
+
+  residual_type = selected_residual,
+
+  method = "ML"
+
+)
+
+# Model 2: Time-only quadratic model.
+
+model_time_quad <- fit_model(
+
+  fixed_formula =
+    sleep_duration ~ time_z + time_z2,
+
+  random_type = selected_random,
+
+  residual_type = selected_residual,
+
+  method = "ML"
+
+)
+
+# Model 3: Full linear model.
+
+model_full_linear <- fit_model(
+
+  fixed_formula = full_linear_formula,
+
+  random_type = selected_random,
+
+  residual_type = selected_residual,
+
+  method = "ML"
+
+)
+
+# Model 4: Full quadratic model.
+
+model_full_quad <- fit_model(
+
+  fixed_formula = full_quadratic_formula,
+
+  random_type = selected_random,
+
+  residual_type = selected_residual,
+
+  method = "ML"
+
+)
+
+# Store candidate models.
+
+fixed_models <- list(
+
+  Time_linear = model_time_linear,
+
+  Time_quadratic = model_time_quad,
+
+  Full_linear = model_full_linear,
+
+  Full_quadratic = model_full_quad
+
+)
+
+# Compare information criteria.
+
+fixed_comparison <- compare_models(
+  fixed_models
+)
+
+print(fixed_comparison)
+
+# Inspect full model coefficients.
+
+print(
+  summary(model_full_linear)$tTable
+)
+
+print(
+  summary(model_full_quad)$tTable
+)
+
+```
+
+### Model 1 — Time-Only Linear Model (M1)
+
+The first model included a fixed intercept and a fixed
+linear effect of time without substantive predictors.
+
+Participant-specific deviations in the intercept, linear
+slope and quadratic slope were retained through the
+previously selected random-effects structure.
+
+The population-average quadratic time coefficient was
+constrained to zero.
+
+$$
+\begin{aligned}
+Y_{it}={}&\beta_0+\beta_1Time_{it}\\
+&+u_{0i}+u_{1i}Time_{it}\\
+&+u_{2i}Time_{it}^{2}+\epsilon_{it}
+\end{aligned}
+$$
+Mathematical specification
+\[
+\begin{aligned}
+Y_{it}={}&\beta_0+\beta_1Time_{it}\\
+&+u_{0i}+u_{1i}Time_{it}\\
+&+u_{2i}Time_{it}^{2}+\epsilon_{it}
+\end{aligned}
+\]
+Level 1 — Within-person model
+\[
+Y_{it}=
+\beta_{0i}+\beta_{1i}Time_{it}
++\beta_{2i}Time_{it}^{2}
++\epsilon_{it}
+\]
+Level 2 — Between-person model
+\[
+\begin{aligned}
+\beta_{0i}&=\gamma_{00}+u_{0i}\\
+\beta_{1i}&=\gamma_{10}+u_{1i}\\
+\beta_{2i}&=u_{2i}
+\end{aligned}
+\]
+
+### Model 2 — Time-Only Quadratic Model (M2)
+
+The second model extended the time-only linear model
+by including a fixed quadratic effect of time.
+
+This model allowed the population-average trajectory
+of sleep duration to exhibit quadratic curvature while
+retaining individual differences in both linear and
+quadratic time coefficients.
+
+$$
+\begin{aligned}
+Y_{it}={}&\beta_0+\beta_1Time_{it}\\
+&+\beta_2Time_{it}^{2}\\
+&+u_{0i}+u_{1i}Time_{it}\\
+&+u_{2i}Time_{it}^{2}+\epsilon_{it}
+\end{aligned}
+$$
+Mathematical specification
+\[
+\begin{aligned}
+Y_{it}={}&\beta_0+\beta_1Time_{it}\\
+&+\beta_2Time_{it}^{2}\\
+&+u_{0i}+u_{1i}Time_{it}\\
+&+u_{2i}Time_{it}^{2}+\epsilon_{it}
+\end{aligned}
+\]
+Level 1
+\[
+Y_{it}=
+\beta_{0i}+\beta_{1i}Time_{it}
++\beta_{2i}Time_{it}^{2}
++\epsilon_{it}
+\]
+Level 2
+\[
+\begin{aligned}
+\beta_{0i}&=\gamma_{00}+u_{0i}\\
+\beta_{1i}&=\gamma_{10}+u_{1i}\\
+\beta_{2i}&=\gamma_{20}+u_{2i}
+\end{aligned}
+\]
+
+### Model 3 — Full Linear Model (M3)
+
+The third model extended the time-only linear model
+by including all eight substantive predictor components.
+
+Stress, depression, on-foot activity and mean light
+exposure were decomposed into within-person and
+between-person components to distinguish associations
+arising from daily fluctuations within participants
+from associations reflecting differences between
+participants.
+
+The fixed quadratic time coefficient was constrained
+to zero.
+
+$$
+\begin{aligned}
+Y_{it}={}&\beta_0+\beta_1Time_{it}\\
+&+\beta_3Stress_{WP,it}\\
+&+\beta_4Depression_{WP,it}\\
+&+\beta_5Foot_{WP,it}\\
+&+\beta_6Light_{WP,it}\\
+&+\beta_7Stress_{BP,i}\\
+&+\beta_8Depression_{BP,i}\\
+&+\beta_9Foot_{BP,i}\\
+&+\beta_{10}Light_{BP,i}\\
+&+u_{0i}+u_{1i}Time_{it}\\
+&+u_{2i}Time_{it}^{2}+\epsilon_{it}
+\end{aligned}
+$$
+\[
+\begin{aligned}
+Y_{it}={}&\beta_0+\beta_1Time_{it}\\
+&+\beta_3Stress_{WP,it}\\
+&+\beta_4Depression_{WP,it}\\
+&+\beta_5Foot_{WP,it}\\
+&+\beta_6Light_{WP,it}\\
+&+\beta_7Stress_{BP,i}\\
+&+\beta_8Depression_{BP,i}\\
+&+\beta_9Foot_{BP,i}\\
+&+\beta_{10}Light_{BP,i}\\
+&+u_{0i}+u_{1i}Time_{it}\\
+&+u_{2i}Time_{it}^{2}+\epsilon_{it}
+\end{aligned}
+\]
+
+### Model 4 — Full Quadratic Model (M4)
+
+The fourth model represented the most comprehensive
+fixed-effects specification among the four candidate
+models.
+
+It included both linear and quadratic fixed effects
+of time, together with all four within-person and
+four between-person predictor components.
+
+The correlated quadratic random-effects structure and
+the AR(1) residual covariance structure were retained.
+
+$$
+\begin{aligned}
+Y_{it}={}&\beta_0+\beta_1Time_{it}
++\beta_2Time_{it}^{2}\\
+&+\beta_3Stress_{WP,it}\\
+&+\beta_4Depression_{WP,it}\\
+&+\beta_5Foot_{WP,it}\\
+&+\beta_6Light_{WP,it}\\
+&+\beta_7Stress_{BP,i}\\
+&+\beta_8Depression_{BP,i}\\
+&+\beta_9Foot_{BP,i}\\
+&+\beta_{10}Light_{BP,i}\\
+&+u_{0i}+u_{1i}Time_{it}\\
+&+u_{2i}Time_{it}^{2}+\epsilon_{it}
+\end{aligned}
+$$
+
+### Comparison of Fixed-Effects Model Fit
+
+Among the four candidate models, the full linear model
+(M3) yielded the lowest AIC (28216.31), followed by
+the full quadratic model (M4) with an AIC of 28218.30.
+
+The difference in AIC between these two models was
+approximately 1.98, indicating relatively similar
+support for the two fixed-effects specifications.
+
+The time-only linear model (M1) yielded the lowest
+BIC (28332.99), reflecting the stronger complexity
+penalty imposed by BIC.
+
+Both full models exhibited substantially lower AIC
+values than their corresponding time-only models,
+suggesting that the inclusion of substantive predictors
+improved model fit according to AIC.
+
+All four candidate models returned usable approximate
+variance-covariance matrices for the estimated variance
+and correlation parameters.
+
+Given the differences between the information criteria,
+likelihood ratio tests were conducted to assess the
+contribution of the quadratic time effect and the
+substantive predictors.
+
+### Hypothesis 1 — Quadratic Time Effect Without Predictors (M1 vs M2)
+
+$$
+H_0:\beta_2=0
+$$
+
+$$
+H_1:\beta_2\neq0
+$$
+
+The null hypothesis assumes that the population-average
+trajectory of sleep duration does not require a quadratic
+time coefficient.
+
+The inclusion of a fixed quadratic time effect did not
+significantly improve model fit compared with the
+time-only linear model
+($\chi^2(1)=0.038$, $p=.845$).
+
+Therefore, the null hypothesis was not rejected.
+There was insufficient evidence of a population-average
+quadratic time effect in the absence of substantive
+predictors.
+
+### Hypothesis 2 — Quadratic Time Effect With Predictors (M3 vs M4)
+
+$$
+H_0:\beta_2=0
+$$
+
+$$
+H_1:\beta_2\neq0
+$$
+
+The full linear and full quadratic models were compared
+to determine whether a quadratic time effect was
+necessary after controlling for all substantive predictors.
+
+Adding the fixed quadratic time coefficient did not
+significantly improve model fit
+($\chi^2(1)=0.019$, $p=.889$).
+
+Therefore, the null hypothesis was not rejected.
+
+These findings suggest that there was insufficient
+evidence of population-average quadratic curvature
+after accounting for the within-person and between-person
+predictors.
+
+### Hypothesis 3 — Contribution of Predictors Under Linear Time (M1 vs M3)
+
+$$
+H_0:\beta_3=\beta_4=\cdots=\beta_{10}=0
+$$
+
+$$
+H_1:\text{At least one predictor coefficient differs from zero.}
+$$
+
+The time-only linear model was compared with the full
+linear model to assess the contribution of the eight
+substantive predictor components.
+
+The inclusion of the within-person and between-person
+predictors significantly improved model fit
+($\chi^2(8)=65.92$, $p<.001$).
+
+Therefore, the null hypothesis was rejected, providing
+evidence that at least one substantive predictor
+contributed to explaining variation in sleep duration
+under the linear time specification.
+
+### Hypothesis 4 — Contribution of Predictors Under Quadratic Time (M2 vs M4)
+
+$$
+H_0:\beta_3=\beta_4=\cdots=\beta_{10}=0
+$$
+
+$$
+H_1:\text{At least one predictor coefficient differs from zero.}
+$$
+
+The time-only quadratic model was compared with the
+full quadratic model to determine whether the substantive
+predictors contributed to model fit after accounting
+for both linear and quadratic time effects.
+
+The inclusion of all eight predictor components
+significantly improved model fit
+($\chi^2(8)=65.91$, $p<.001$).
+
+Therefore, the null hypothesis was rejected.
+
+The results indicate that the substantive predictors
+contributed to explaining variation in sleep duration
+under both linear and quadratic time specifications.
+
+
+## LR Tests For Fixed Effects
+
+```{r mlm-fixed-time-lrt}
+
+# Test whether quadratic time is necessary
+# in the time-only model.
+
+test_time_quadratic <- lrt_test(
+  model_time_linear,
+  model_time_quad
+)
+
+# Test whether quadratic time is necessary
+# in the full model.
+
+test_full_quadratic <- lrt_test(
+  model_full_linear,
+  model_full_quad
+)
+
+# Test the joint contribution of all eight
+# predictors under linear time.
+
+test_predictors_linear <- lrt_test(
+  model_time_linear,
+  model_full_linear
+)
+
+# Test the joint contribution of all eight
+# predictors under quadratic time.
+
+test_predictors_quadratic <- lrt_test(
+  model_time_quad,
+  model_full_quad
+)
+
+# Combine results.
+
+fixed_lrt_results <- rbind(
+
+  Quadratic_time_only =
+    test_time_quadratic,
+
+  Quadratic_time_full =
+    test_full_quadratic,
+
+  All_predictors_linear =
+    test_predictors_linear,
+
+  All_predictors_quadratic =
+    test_predictors_quadratic
+
+)
+
+print(fixed_lrt_results)
+
+```
+
+
+### Likelihood Ratio Tests for Fixed Effects
+
+Likelihood ratio tests (LRTs) were conducted to assess
+the contribution of the fixed quadratic time effect
+and the substantive predictors to model fit.
+
+All models were estimated using maximum likelihood (ML),
+while keeping the correlated quadratic random-effects
+structure (QC) and the AR(1) residual covariance structure
+constant.
+
+Only nested models were compared using likelihood ratio
+tests.
+
+#### Hypothesis 1 — Quadratic Time Effect Without Predictors (M1 vs M2)
+
+$$
+H_0:\beta_2=0
+$$
+
+$$
+H_1:\beta_2\neq0
+$$
+
+The time-only linear and time-only quadratic models
+were compared to determine whether the inclusion of
+a quadratic fixed effect of time significantly improved
+model fit.
+
+The likelihood ratio test indicated that the quadratic
+time effect did not significantly improve model fit
+($\chi^2(1)=0.038$, $p=.845$).
+
+Therefore, the null hypothesis was not rejected.
+There was insufficient evidence of a population-average
+quadratic time effect in the absence of substantive
+predictors.
+
+#### Hypothesis 2 — Quadratic Time Effect With Predictors (M3 vs M4)
+
+$$
+H_0:\beta_2=0
+$$
+
+$$
+H_1:\beta_2\neq0
+$$
+
+The full linear and full quadratic models were compared
+to determine whether a fixed quadratic time effect was
+necessary after controlling for all substantive predictors.
+
+The inclusion of the quadratic time coefficient did not
+significantly improve model fit
+($\chi^2(1)=0.019$, $p=.889$).
+
+Therefore, the null hypothesis was not rejected.
+
+These findings suggest that there was insufficient
+evidence of a population-average quadratic time effect
+after accounting for the within-person and between-person
+predictors.
+
+#### Hypothesis 3 — Contribution of Predictors Under Linear Time (M1 vs M3)
+
+$$
+H_0:\beta_3=\beta_4=\cdots=\beta_{10}=0
+$$
+
+$$
+H_1:\text{At least one predictor coefficient differs from zero.}
+$$
+
+The time-only linear model was compared with the full
+linear model to assess the contribution of the eight
+substantive predictor components.
+
+The inclusion of the within-person and between-person
+predictors significantly improved model fit
+($\chi^2(8)=65.92$, $p<.001$).
+
+Therefore, the null hypothesis was rejected, providing
+evidence that at least one substantive predictor
+contributed to explaining variation in sleep duration
+under the linear time specification.
+
+#### Hypothesis 4 — Contribution of Predictors Under Quadratic Time (M2 vs M4)
+
+$$
+H_0:\beta_3=\beta_4=\cdots=\beta_{10}=0
+$$
+
+$$
+H_1:\text{At least one predictor coefficient differs from zero.}
+$$
+
+The time-only quadratic model was compared with the
+full quadratic model to determine whether the substantive
+predictors contributed to model fit after accounting
+for both linear and quadratic time effects.
+
+The inclusion of all eight predictor components
+significantly improved model fit
+($\chi^2(8)=65.91$, $p<.001$).
+
+Therefore, the null hypothesis was rejected.
+
+These results indicate that the substantive predictors
+improved model fit under both linear and quadratic
+time specifications.
+
+### Summary of Fixed-Effects Comparisons
+
+The likelihood ratio tests indicated that the inclusion
+of a fixed quadratic time effect did not significantly
+improve model fit, either before or after accounting
+for the substantive predictors.
+
+In contrast, the inclusion of the eight within-person
+and between-person predictor components significantly
+improved model fit under both time specifications.
+
+Although the population-average quadratic time effect
+was not statistically significant, the random quadratic
+slope was supported by the preceding random-effects
+comparisons.
+
+These findings suggest that participants differed
+significantly in the curvature of their sleep duration
+trajectories, despite limited evidence of a common
+quadratic trend at the population level.
+
+## The Time Specification
+
+
+```{r mlm-select-time}
+
+
+# Available options:
+# linear
+# quadratic
+
+# Change after inspecting the LRT results.
+
+time_choice <- "linear"
+
+stopifnot(
+  time_choice %in% c("linear", "quadratic")
+)
+
+# Select the appropriate full model.
+
+if (time_choice == "quadratic") {
+
+  reference_model <- model_full_quad
+
+  reference_terms <- quadratic_terms
+
+  time_terms <- c(
+    "time_z",
+    "time_z2"
+  )
+
+} else {
+
+  reference_model <- model_full_linear
+
+  reference_terms <- linear_terms
+
+  time_terms <- "time_z"
+
+}
+
+# Inspect the reference model.
+
+print(time_choice)
+
+print(reference_terms)
+
+print(
+  summary(reference_model)$tTable
+)
+
+```
+
+### Selection of the Time Specification
+
+The likelihood ratio tests indicated that the inclusion
+of a fixed quadratic time effect did not significantly
+improve model fit, either in the time-only models
+($\chi^2(1)=0.038$, $p=.845$) or in the full models
+($\chi^2(1)=0.019$, $p=.889$).
+
+Furthermore, the full linear model yielded lower AIC
+and BIC values than the full quadratic model.
+
+Consequently, the more parsimonious linear fixed-effects
+time specification was selected for subsequent analyses.
+
+The fixed linear time coefficient was retained to
+account for potential longitudinal trends in sleep duration.
+
+The random quadratic slope was retained because the
+preceding random-effects comparisons provided evidence
+of significant between-person variability in quadratic
+time coefficients.
+
+This specification constrains the population-average
+quadratic time coefficient to zero while allowing
+individual participants to exhibit quadratic deviations
+from the average linear trajectory.
+
+The full linear model (M3), combined with the correlated
+quadratic random-effects structure (QC) and the AR(1)
+residual covariance structure, was therefore selected
+as the reference model for individual predictor testing.
+
+### Mathematical Specification of the Reference Model
+
+#### Level 1 — Within-Person Model
+
+$$
+\begin{aligned}
+Y_{it}={}&\beta_{0i}+\beta_{1i}Time_{it}\\
+&+\beta_{2i}Time_{it}^{2}\\
+&+\gamma_{30}Stress_{WP,it}\\
+&+\gamma_{40}Depression_{WP,it}\\
+&+\gamma_{50}Foot_{WP,it}\\
+&+\gamma_{60}Light_{WP,it}\\
+&+\epsilon_{it}
+\end{aligned}
+$$
+
+#### Level 2 — Between-Person Model
+
+$$
+\begin{aligned}
+\beta_{0i}={}&\gamma_{00}
++\gamma_{01}Stress_{BP,i}\\
+&+\gamma_{02}Depression_{BP,i}\\
+&+\gamma_{03}Foot_{BP,i}\\
+&+\gamma_{04}Light_{BP,i}+u_{0i}
+\end{aligned}
+$$
+
+$$
+\beta_{1i}=\gamma_{10}+u_{1i}
+$$
+
+$$
+\beta_{2i}=u_{2i}
+$$
+
+The population-average quadratic time coefficient
+was constrained to zero ($\gamma_{20}=0$), while
+individual variability in quadratic trajectories
+was retained.
+
+#### Estimated Combined Model
+
+$$
+\begin{aligned}
+Y_{it}={}&9.821-0.078Time_{it}\\
+&-0.042Stress_{WP,it}\\
+&-0.015Depression_{WP,it}\\
+&-0.376Foot_{WP,it}\\
+&+0.034Light_{WP,it}\\
+&+0.043Stress_{BP,i}\\
+&-0.379Depression_{BP,i}\\
+&-0.213Foot_{BP,i}\\
+&-1.479Light_{BP,i}\\
+&+u_{0i}+u_{1i}Time_{it}\\
+&+u_{2i}Time_{it}^{2}+\epsilon_{it}
+\end{aligned}
+$$
+
+### Preliminary Interpretation of the Reference Model
+
+The estimated intercept was 9.821 hours, representing
+the expected sleep duration at the centered time point
+when all standardized predictors were equal to zero.
+
+The fixed linear time coefficient was not statistically
+significant ($\hat{\beta}=-0.078$, $p=.552$), indicating
+insufficient evidence of a population-average linear
+change in sleep duration over time.
+
+Within-person on-foot activity exhibited a statistically
+significant negative association with sleep duration
+($\hat{\beta}=-0.376$, $p<.001$).
+
+An increase in on-foot activity relative to a participant's
+own average, equivalent to one standard deviation of
+the original activity variable, was associated with
+approximately 22.6 minutes less sleep, holding the
+remaining predictors constant.
+
+Between-person mean light exposure also exhibited a
+negative association with sleep duration
+($\hat{\beta}=-1.479$, $p=.037$).
+
+Participants with higher average light exposure tended
+to exhibit shorter sleep duration.
+
+The remaining substantive predictor coefficients were
+not statistically significant at the 5% significance
+level.
+
+These coefficient tests were treated as preliminary
+evidence. Individual likelihood ratio tests were
+subsequently conducted to evaluate the contribution
+of each predictor to overall model fit.
+
+
+## Individual Likelihood Ratio Tests for Fixed Effects
+
+Following the selection of the full linear reference model
+(M3), individual likelihood ratio tests were conducted to
+evaluate the contribution of each substantive predictor
+to model fit.
+
+The reference model included a fixed linear effect of time,
+four within-person predictors and four between-person
+predictors.
+
+The correlated quadratic random-effects structure (QC)
+and the AR(1) residual covariance structure were retained
+throughout the model comparisons.
+
+Eight reduced models were estimated by removing one
+substantive predictor at a time while retaining all
+remaining fixed effects.
+
+All models were estimated using maximum likelihood (ML)
+and the same analytical sample.
+
+Each reduced model was compared with the full reference
+model using a likelihood ratio test with one degree
+of freedom.
+
+For each predictor, the following hypotheses were tested:
+
+$$
+H_0:\gamma_j=0
+$$
+
+$$
+H_1:\gamma_j\neq0
+$$
+
+The likelihood ratio test statistic was calculated as
+
+$$
+LR_j=-2\left[\ell(M_{-j})-\ell(M_F)\right],
+$$
+
+where $M_{-j}$ represents the reduced model excluding
+predictor $j$ and $M_F$ represents the full reference model.
+
+A nominal significance level of $\alpha=0.05$ was used
+for each individual test.
+
+
+```{r mlm-individual-lrt}
+
+# Check the selected model specification.
+
+print(time_choice)
+print(selected_random)
+print(selected_residual)
+print(reference_terms)
+
+# Verify the reference model.
+
+stopifnot(
+  time_choice == "linear",
+  selected_random == "QC",
+  selected_residual == "AR",
+  reference_model$method == "ML",
+  "time_z" %in% reference_terms,
+  !("time_z2" %in% reference_terms),
+  length(all_predictors) == 8,
+  all(all_predictors %in% reference_terms)
+)
+
+# Remove one substantive predictor at a time while
+# retaining the remaining fixed effects, random effects
+# and residual covariance structure.
+
+individual_models <- lapply(
+
+  all_predictors,
+
+  function(variable) {
+
+    # Remove the predictor of interest.
+
+    reduced_terms <- setdiff(
+      reference_terms,
+      variable
+    )
+
+    # Construct the reduced model formula.
+
+    reduced_formula <- reformulate(
+      reduced_terms,
+      response = "sleep_duration"
+    )
+
+    # Estimate the reduced model using ML.
+
+    safe_fit(
+      fixed_formula = reduced_formula,
+      random_type = selected_random,
+      residual_type = selected_residual,
+      method = "ML"
+    )
+  }
+)
+
+# Assign predictor names to the reduced models.
+
+names(individual_models) <- all_predictors
+
+# Extract coefficient estimates and standard errors
+# from the full linear reference model.
+
+coefficient_table <- summary(
+  reference_model
+)$tTable
+
+# Conduct individual likelihood ratio tests.
+
+individual_tests <- lapply(
+
+  all_predictors,
+
+  function(variable) {
+
+    reduced_model <- individual_models[[variable]]
+
+    # Check whether the reduced model was estimated.
+
+    if (is.null(reduced_model)) {
+
+      return(
+        data.frame(
+          Predictor = variable,
+          Estimate = coefficient_table[variable, "Value"],
+          SE = coefficient_table[variable, "Std.Error"],
+          LRT = NA_real_,
+          df = NA_integer_,
+          p_value = NA_real_,
+          AIC_without = NA_real_,
+          AIC_full = AIC(reference_model)
+        )
+      )
+    }
+
+    # Verify that both models use ML and
+    # the same number of observations.
+
+    stopifnot(
+      reduced_model$method == "ML",
+      nobs(reduced_model) == nobs(reference_model)
+    )
+
+    # Compare the reduced model with the reference model.
+
+    test <- lrt_test(
+      reduced_model,
+      reference_model
+    )
+
+    # Each comparison removes one fixed-effect coefficient.
+
+    stopifnot(test$df == 1)
+
+    # Store individual test results.
+
+    data.frame(
+
+      Predictor = variable,
+
+      Estimate = coefficient_table[
+        variable,
+        "Value"
+      ],
+
+      SE = coefficient_table[
+        variable,
+        "Std.Error"
+      ],
+
+      LRT = test$LRT,
+
+      df = test$df,
+
+      p_value = test$p_value,
+
+      AIC_without = AIC(reduced_model),
+
+      AIC_full = AIC(reference_model)
+
+    )
+  }
+)
+
+# Combine all individual test results.
+
+individual_lrt_results <- do.call(
+  rbind,
+  individual_tests
+)
+
+# Calculate the change in AIC after removing
+# each predictor.
+
+individual_lrt_results$Delta_AIC <-
+
+  individual_lrt_results$AIC_without -
+
+  individual_lrt_results$AIC_full
+
+# Add significance indicators using alpha = 0.05.
+
+individual_lrt_results$Significance <- ifelse(
+
+  is.na(individual_lrt_results$p_value),
+
+  "Not estimated",
+
+  ifelse(
+
+    individual_lrt_results$p_value < 0.05,
+
+    "Significant",
+
+    "Not significant"
+
+  )
+)
+
+# Order results according to p-values.
+
+individual_lrt_results <-
+  individual_lrt_results[
+
+    order(individual_lrt_results$p_value),
+
+  ]
+
+rownames(individual_lrt_results) <- NULL
+
+# Report all individual likelihood ratio tests.
+
+print(
+  individual_lrt_results,
+  digits = 6,
+  row.names = FALSE
+)
+
+
+# COMPARISON OF FULL AND REDUCED MODELS USING ML
+
+# Define the predictors retained in the reduced model.
+
+retained_predictors <- c(
+  "foot_wp_z",
+  "light_mean_ep_0_bp_z"
+)
+
+# Identify excluded predictors.
+
+excluded_predictors <- setdiff(
+  all_predictors,
+  retained_predictors
+)
+
+print(excluded_predictors)
+
+# Construct the reduced fixed-effects formula.
+
+reduced_terms <- c(
+  time_terms,
+  retained_predictors
+)
+
+reduced_formula <- reformulate(
+  reduced_terms,
+  response = "sleep_duration"
+)
+
+print(reduced_formula)
+
+# Estimate the reduced model using ML.
+
+model_reduced_linear <- fit_model(
+
+  fixed_formula = reduced_formula,
+
+  random_type = selected_random,
+
+  residual_type = selected_residual,
+
+  method = "ML"
+
+)
+
+# Verify model comparability.
+
+stopifnot(
+  time_choice == "linear",
+  selected_random == "QC",
+  selected_residual == "AR",
+  reference_model$method == "ML",
+  model_reduced_linear$method == "ML",
+  nobs(reference_model) == nobs(model_reduced_linear)
+)
+
+# Compare model fit.
+
+reduced_comparison <- compare_models(
+
+  list(
+    Full_linear = reference_model,
+    Reduced_linear = model_reduced_linear
+  )
+
+)
+
+print(reduced_comparison)
+
+# Likelihood ratio test.
+
+reduced_lrt <- lrt_test(
+
+  model_reduced_linear,
+
+  reference_model
+
+)
+
+print(reduced_lrt)
+
+# Verify the difference in model parameters.
+
+stopifnot(reduced_lrt$df == 6)
+
+# Inspect the reduced model coefficients.
+
+print(
+  summary(model_reduced_linear)$tTable
+)
+
+# Inspect the random-effects structure.
+
+print(
+  nlme::VarCorr(model_reduced_linear)
+)
+
+# Inspect the AR(1) parameter.
+
+print(
+  coef(
+    model_reduced_linear$modelStruct$corStruct,
+    unconstrained = FALSE
+  )
+)
+
+```
+### Hypothesis 1 — Stress
+
+#### H1a — Within-Person Stress
+
+$$
+H_0:\gamma_{30}=0
+$$
+
+$$
+H_1:\gamma_{30}\neq0
+$$
+
+Removing within-person stress from the full reference
+model did not significantly reduce model fit
+($\chi^2(1)=0.632$, $p=.426$).
+
+The estimated coefficient was negative
+($\hat{\gamma}_{30}=-0.042$), although the association
+was not statistically significant.
+
+There was insufficient evidence that daily fluctuations
+in stress relative to a participant's own average were
+associated with sleep duration.
+
+Therefore, the null hypothesis was not rejected.
+
+#### H1b — Between-Person Stress
+
+$$
+H_0:\gamma_{01}=0
+$$
+
+$$
+H_1:\gamma_{01}\neq0
+$$
+
+Removing between-person stress did not significantly
+reduce model fit ($\chi^2(1)=0.004$, $p=.951$).
+
+The estimated coefficient was close to zero
+($\hat{\gamma}_{01}=0.043$).
+
+There was insufficient evidence that participants
+with higher average stress levels differed in their
+sleep duration after accounting for the remaining
+predictors.
+
+Therefore, the null hypothesis was not rejected.
+
+### Hypothesis 2 — Depressed Mood
+
+#### H2a — Within-Person Depressed Mood
+
+$$
+H_0:\gamma_{40}=0
+$$
+
+$$
+H_1:\gamma_{40}\neq0
+$$
+
+The removal of within-person depressed mood did not
+significantly reduce model fit
+($\chi^2(1)=0.089$, $p=.766$).
+
+The estimated coefficient was close to zero
+($\hat{\gamma}_{40}=-0.015$), providing insufficient
+evidence of an association between daily fluctuations
+in depressed mood and sleep duration.
+
+Therefore, the null hypothesis was not rejected.
+
+#### H2b — Between-Person Depressed Mood
+
+$$
+H_0:\gamma_{02}=0
+$$
+
+$$
+H_1:\gamma_{02}\neq0
+$$
+
+The removal of between-person depressed mood did not
+significantly reduce model fit
+($\chi^2(1)=0.255$, $p=.613$).
+
+Although the estimated coefficient was negative
+($\hat{\gamma}_{02}=-0.379$), there was insufficient
+evidence that participants with higher average levels
+of depressed mood exhibited shorter sleep duration.
+
+Therefore, the null hypothesis was not rejected.
+
+### Hypothesis 3 — On-Foot Activity
+
+#### H3a — Within-Person On-Foot Activity
+
+$$
+H_0:\gamma_{50}=0
+$$
+
+$$
+H_1:\gamma_{50}\neq0
+$$
+
+The removal of within-person on-foot activity
+significantly reduced model fit
+($\chi^2(1)=58.891$, $p<.001$).
+
+The estimated coefficient was negative
+($\hat{\gamma}_{50}=-0.376$, $SE=0.049$), indicating
+that higher levels of daily on-foot activity relative
+to a participant's own average were associated with
+shorter sleep duration.
+
+An increase equivalent to one standard deviation of
+the original activity variable, corresponding to
+approximately 44 minutes of additional on-foot activity,
+was associated with approximately 22.6 minutes less
+sleep, holding the remaining predictors constant.
+
+Furthermore, removing this predictor increased the
+AIC by 56.89 points, providing substantial support
+for its inclusion in the model.
+
+Therefore, the null hypothesis was rejected.
+
+#### H3b — Between-Person On-Foot Activity
+
+$$
+H_0:\gamma_{03}=0
+$$
+
+$$
+H_1:\gamma_{03}\neq0
+$$
+
+The removal of between-person on-foot activity did
+not significantly reduce model fit
+($\chi^2(1)=0.161$, $p=.688$).
+
+There was insufficient evidence that participants
+with higher average levels of on-foot activity
+exhibited different sleep durations after controlling
+for the remaining predictors.
+
+Therefore, the null hypothesis was not rejected.
+
+### Hypothesis 4 — Mean Light Exposure
+
+#### H4a — Within-Person Mean Light Exposure
+
+$$
+H_0:\gamma_{60}=0
+$$
+
+$$
+H_1:\gamma_{60}\neq0
+$$
+
+The removal of within-person mean light exposure did
+not significantly reduce model fit
+($\chi^2(1)=0.469$, $p=.494$).
+
+The estimated coefficient was positive but small
+($\hat{\gamma}_{60}=0.034$).
+
+There was insufficient evidence that daily fluctuations
+in light exposure relative to a participant's own
+average were associated with sleep duration.
+
+Therefore, the null hypothesis was not rejected.
+
+#### H4b — Between-Person Mean Light Exposure
+
+$$
+H_0:\gamma_{04}=0
+$$
+
+$$
+H_1:\gamma_{04}\neq0
+$$
+
+The removal of between-person mean light exposure
+significantly reduced model fit at the nominal 5%
+significance level ($\chi^2(1)=3.969$, $p=.046$).
+
+The estimated coefficient was negative
+($\hat{\gamma}_{04}=-1.479$, $SE=0.691$), indicating
+that participants with higher average light exposure
+tended to exhibit shorter sleep duration.
+
+A difference of 100 recorded units in average light
+exposure corresponded to approximately 31 minutes
+less predicted sleep for the participant with higher
+exposure, holding the remaining predictors constant.
+
+Removing this predictor increased the AIC by 1.97 points.
+
+The null hypothesis was rejected at the nominal 5%
+significance level. However, the relatively small AIC
+difference, the proximity of the p-value to the
+significance threshold and the exploratory nature
+of the multiple comparisons warrant cautious
+interpretation.
+
+
+Hypothesis	Predictor	p-value	Decision	Reduced model
+H1a	Stress WP	.426	Fail to reject H₀	Exclude
+H1b	Stress BP	.951	Fail to reject H₀	Exclude
+H2a	Depression WP	.766	Fail to reject H₀	Exclude
+H2b	Depression BP	.613	Fail to reject H₀	Exclude
+H3a	Foot WP	<.001	Reject H₀	Retain
+H3b	Foot BP	.688	Fail to reject H₀	Exclude
+H4a	Light WP	.494	Fail to reject H₀	Exclude
+H4b	Light BP	.046	Reject H₀	Retain
+
+### Summary of Individual Likelihood Ratio Tests
+
+The individual likelihood ratio tests identified two
+predictor components that significantly contributed
+to model fit at the nominal 5% significance level.
+
+Within-person on-foot activity exhibited the strongest
+evidence of an association with sleep duration
+($\chi^2(1)=58.89$, $p<.001$).
+
+Between-person mean light exposure also contributed
+to model fit ($\chi^2(1)=3.97$, $p=.046$), although
+the statistical evidence was comparatively weaker.
+
+Neither stress nor depressed mood significantly
+improved model fit at the within-person or
+between-person level.
+
+Similarly, between-person on-foot activity and
+within-person light exposure did not significantly
+contribute to model fit.
+
+These findings illustrate the importance of
+distinguishing within-person fluctuations from
+between-person differences when investigating
+longitudinal associations with sleep duration.
+
+Based on these exploratory results, a reduced model
+retaining within-person on-foot activity and
+between-person mean light exposure was considered
+for subsequent model comparison.
+
+## Comparison of Full and Reduced Models Using ML
+
+Based on the individual likelihood ratio tests,
+a reduced model was specified by retaining within-person
+on-foot activity and between-person mean light exposure.
+
+The fixed linear time effect was retained to account
+for potential longitudinal trends in sleep duration.
+
+The correlated quadratic random-effects structure (QC)
+and the AR(1) residual covariance structure were
+maintained across both models.
+
+The objective was to determine whether the simultaneous
+removal of the six remaining substantive predictor
+components significantly reduced model fit.
+
+### Reduced Model Specification
+
+#### Level 1 — Within-Person Model
+
+$$
+\begin{aligned}
+Y_{it}={}&\beta_{0i}+\beta_{1i}Time_{it}\\
+&+\beta_{2i}Time_{it}^{2}\\
+&+\gamma_{50}Foot_{WP,it}+\epsilon_{it}
+\end{aligned}
+$$
+
+#### Level 2 — Between-Person Model
+
+$$
+\beta_{0i}=\gamma_{00}
++\gamma_{04}Light_{BP,i}+u_{0i}
+$$
+
+$$
+\beta_{1i}=\gamma_{10}+u_{1i}
+$$
+
+$$
+\beta_{2i}=u_{2i}
+$$
+
+#### Combined Model
+
+$$
+\begin{aligned}
+Y_{it}={}&\gamma_{00}+\gamma_{10}Time_{it}\\
+&+\gamma_{50}Foot_{WP,it}\\
+&+\gamma_{04}Light_{BP,i}\\
+&+u_{0i}+u_{1i}Time_{it}\\
+&+u_{2i}Time_{it}^{2}+\epsilon_{it}
+\end{aligned}
+$$
+
+### Hypotheses for the Comparison of Full and Reduced Models
+
+The following hypotheses were tested to determine
+whether the simultaneous removal of the six predictor
+components significantly reduced model fit.
+
+$$
+H_0:
+\gamma_{30}=\gamma_{40}=\gamma_{60}
+=\gamma_{01}=\gamma_{02}=\gamma_{03}=0
+$$
+
+$$
+H_1:\text{At least one excluded coefficient differs from zero.}
+$$
+
+### Model Comparison Results
+
+The reduced linear model contained 12 estimated
+parameters, whereas the full linear model contained
+18 estimated parameters.
+
+The reduced model yielded a lower AIC (28206.48)
+and BIC (28286.57) than the full model
+(AIC = 28216.31, BIC = 28336.46).
+
+The reduction in AIC was approximately 9.84 points,
+whereas the reduction in BIC was approximately
+49.89 points.
+
+Both information criteria therefore favored the
+more parsimonious reduced model.
+
+The likelihood ratio test indicated that the
+simultaneous removal of the six predictor components
+did not significantly reduce model fit
+($\chi^2(6)=2.161$, $p=.904$).
+
+Therefore, the null hypothesis was not rejected.
+
+There was insufficient evidence that the six excluded
+predictors provided additional explanatory value
+beyond the retained predictors and the fixed linear
+time effect.
+
+### Fixed-Effects Estimates of the Reduced Model
+
+The estimated intercept was 9.827 hours, representing
+the expected sleep duration at the centered time point
+when the retained standardized predictors were equal
+to zero.
+
+The fixed linear time coefficient was negative but
+not statistically significant
+($\hat{\gamma}_{10}=-0.077$, $p=.562$).
+
+The linear time effect was retained to account for
+potential longitudinal trends in sleep duration.
+
+Within-person on-foot activity exhibited a statistically
+significant negative association with sleep duration
+($\hat{\gamma}_{50}=-0.374$, $SE=0.049$, $p<.001$).
+
+An increase equivalent to one standard deviation of
+the original activity variable was associated with
+approximately 22.4 minutes less sleep.
+
+Between-person mean light exposure also exhibited
+a negative association with sleep duration
+($\hat{\gamma}_{04}=-1.515$, $SE=0.620$, $p=.018$).
+
+Participants with higher average light exposure
+tended to exhibit shorter sleep duration.
+
+The estimated combined model under maximum likelihood
+was given by
+
+$$
+\begin{aligned}
+Y_{it}={}&9.8268-0.0766Time_{it}\\
+&-0.3738Foot_{WP,it}\\
+&-1.5154Light_{BP,i}\\
+&+u_{0i}+u_{1i}Time_{it}\\
+&+u_{2i}Time_{it}^{2}+\epsilon_{it}
+\end{aligned}
+$$
+
+These estimates were obtained during the model
+selection stage and were subsequently subject to
+re-estimation using REML.
+
+### Random-Effects Estimates of the Reduced Model
+
+The estimated random intercept variance was 6.336
+(SD = 2.517), indicating between-person variability
+in expected sleep duration at the centered time point.
+
+The estimated variances of the random linear and
+quadratic slopes were 0.743 (SD = 0.862) and
+0.447 (SD = 0.669), respectively.
+
+These estimates indicate individual differences
+in both the linear rates of change and the curvature
+of sleep duration trajectories.
+
+The estimated correlation between the random intercept
+and the random linear slope was positive
+($\hat{\rho}_{01}=0.400$).
+
+The random intercept and quadratic slope exhibited
+a negative correlation ($\hat{\rho}_{02}=-0.578$),
+as did the random linear and quadratic slopes
+($\hat{\rho}_{12}=-0.364$).
+
+The estimated residual variance was 8.578
+(SD = 2.929), representing the remaining within-person
+variability in sleep duration after accounting for
+the fixed and random effects.
+
+### Residual Covariance Structure of the Reduced Model
+
+The estimated first-order autoregressive parameter
+was $\hat{\phi}=0.7121$, indicating substantial
+positive residual dependence between measurements
+separated by one calendar day.
+
+The estimated residual covariance function was
+given by
+
+$$
+\widehat{\operatorname{Cov}}
+(\epsilon_{it},\epsilon_{is})
+=
+8.5777(0.7121)^{|t-s|}.
+$$
+
+The estimated residual correlations were approximately
+0.712, 0.507 and 0.361 for measurements separated
+by one, two and three calendar days, respectively.
+
+These results indicate that residual dependence
+decreased exponentially with increasing temporal
+distance between measurement occasions.
+
+### Selection of the Reduced Model
+
+The reduced linear model provided a more parsimonious
+representation of sleep duration while retaining
+the predictors supported by the individual likelihood
+ratio tests.
+
+Both AIC and BIC favored the reduced model, and
+the likelihood ratio test indicated that the
+simultaneous removal of six predictor components
+did not significantly reduce model fit.
+
+The selected model included a fixed linear effect
+of time, within-person on-foot activity and
+between-person mean light exposure.
+
+Individual differences in expected sleep duration,
+linear change and quadratic curvature were accommodated
+through a correlated quadratic random-effects structure.
+
+An AR(1) residual covariance structure was retained
+to account for within-person serial dependence.
+
+Since predictor selection and model comparison were
+conducted using the same sample, the results were
+interpreted within an exploratory model selection
+framework.
+
+The selected model was subsequently retained for
+final estimation using restricted maximum likelihood
+(REML).
+
+
+## Final Model Estimation Using REML
+
+Following the fixed-effects and random-effects selection
+procedure, the selected reduced model was re-estimated
+using restricted maximum likelihood (REML).
+
+REML estimation was employed to account for the loss
+of degrees of freedom associated with the estimation
+of fixed effects when estimating variance components.
+
+The final model included a fixed linear effect of time,
+within-person on-foot activity and between-person mean
+light exposure.
+
+The correlated quadratic random-effects structure (QC)
+and the AR(1) residual covariance structure were retained.
+
+#Final Model Estimation Using REML
+
+
+```{r mlm-final-model}
+
+
+# Check the selected model specification.
+
+print(reduced_formula)
+print(selected_random)
+print(selected_residual)
+print(time_choice)
+
+# Verify the selected model structure.
+
+stopifnot(
+  selected_random == "QC",
+  selected_residual == "AR",
+  time_choice == "linear"
+)
+
+# Estimate the final model using REML.
+
+model_final <- fit_model(
+
+  fixed_formula = reduced_formula,
+
+  random_type = selected_random,
+
+  residual_type = selected_residual,
+
+  method = "REML"
+
+)
+
+# Verify the estimation method and sample size.
+
+stopifnot(
+  model_final$method == "REML",
+  nobs(model_final) == nobs(model_reduced_linear)
+)
+
+# Report the final model formula.
+
+print(formula(model_final))
+
+# Report the complete model summary.
+
+print(summary(model_final))
+
+# Extract the fixed-effects estimates.
+
+fixed_effects_final <- summary(model_final)$tTable
+
+print(fixed_effects_final)
+
+# Extract random-effects variance components.
+
+variance_components_final <- nlme::VarCorr(
+  model_final
+)
+
+print(variance_components_final)
+
+# Extract the random-effects covariance matrix.
+
+G_final <- nlme::getVarCov(
+
+  model_final,
+
+  type = "random.effects"
+
+)
+
+print(G_final)
+
+# Extract the random-effects correlation matrix.
+
+correlation_final <- cov2cor(
+  as.matrix(G_final)
+)
+
+print(correlation_final)
+
+# Extract the residual variance.
+
+residual_variance_final <- sigma(model_final)^2
+
+print(
+  c(Residual_variance = residual_variance_final)
+)
+
+# Extract the residual standard deviation.
+
+print(
+  c(Residual_SD = sigma(model_final))
+)
+
+# Extract the AR(1) parameter.
+
+phi_final <- coef(
+
+  model_final$modelStruct$corStruct,
+
+  unconstrained = FALSE
+
+)
+
+print(phi_final)
+
+# Calculate 95% confidence intervals for fixed effects.
+
+ci_final <- nlme::intervals(
+
+  model_final,
+
+  which = "fixed",
+
+  level = 0.95
+
+)
+
+print(ci_final)
+
+# Check the approximate variance-covariance matrix.
+
+apVar_OK_final <- is.matrix(
+  model_final$apVar
+)
+
+print(
+  c(apVar_OK = apVar_OK_final)
+)
+
+# Report the final sample size.
+
+print(
+  c(
+    Observations = nobs(model_final),
+
+    Participants = length(
+      unique(nlme::getGroups(model_final))
+    )
+  )
+)
+
+```
+
+### Final Model Specification
+
+Following the model selection procedure, the selected
+reduced model was re-estimated using restricted maximum
+likelihood (REML).
+
+The final model included a fixed linear effect of time,
+within-person on-foot activity and between-person mean
+light exposure.
+
+Individual differences in expected sleep duration,
+linear rates of change and quadratic curvature were
+accounted for through a correlated quadratic random-effects
+structure.
+
+An AR(1) residual covariance structure was incorporated
+to account for serial dependence between repeated
+measurements within participants.
+
+The final model was estimated using 5,853 observations
+from 60 participants.
+
+The model yielded an AIC of 28212.73, a BIC of 28292.81
+and a restricted log-likelihood of -14094.36.
+
+A usable approximate variance-covariance matrix for
+the estimated variance and correlation parameters
+was obtained.
+
+### Interpretation of Fixed Effects
+
+#### Fixed Intercept
+
+The estimated intercept was 9.831 hours
+($SE=0.292$, 95% CI [9.259, 10.402]).
+
+This represents the expected sleep duration at the
+centered time point for a participant whose on-foot
+activity corresponds to their own average and whose
+mean light exposure corresponds to the average across
+participants, with random effects equal to zero.
+
+#### Fixed Linear Time Effect
+
+$$
+H_0:\gamma_{10}=0
+$$
+
+$$
+H_1:\gamma_{10}\neq0
+$$
+
+The fixed linear time coefficient was negative but
+not statistically significant
+($\hat{\gamma}_{10}=-0.074$, $SE=0.133$,
+$t(5791)=-0.555$, $p=.579$).
+
+The 95% confidence interval ranged from -0.336 to
+0.188 and included zero.
+
+Therefore, the null hypothesis was not rejected.
+There was insufficient evidence of a systematic
+population-average linear change in sleep duration
+over time.
+
+The linear time coefficient was retained to account
+for potential longitudinal trends.
+
+#### Within-Person On-Foot Activity
+
+$$
+H_0:\gamma_{50}=0
+$$
+
+$$
+H_1:\gamma_{50}\neq0
+$$
+
+Within-person on-foot activity exhibited a statistically
+significant negative association with sleep duration
+($\hat{\gamma}_{50}=-0.374$, $SE=0.049$,
+$t(5791)=-7.683$, $p<.001$).
+
+The 95% confidence interval ranged from -0.469 to
+-0.278 and excluded zero.
+
+An increase in daily on-foot activity relative to
+a participant's own average, equivalent to one standard
+deviation of the original activity variable
+(approximately 44 minutes), was associated with
+approximately 22.4 minutes less sleep, holding the
+remaining predictors constant.
+
+The corresponding 95% confidence interval indicated
+a reduction of approximately 16.7 to 28.1 minutes
+in predicted sleep duration.
+
+Therefore, the null hypothesis was rejected.
+
+#### Between-Person Mean Light Exposure
+
+$$
+H_0:\gamma_{04}=0
+$$
+
+$$
+H_1:\gamma_{04}\neq0
+$$
+
+Between-person mean light exposure exhibited a
+statistically significant negative association with
+sleep duration ($\hat{\gamma}_{04}=-1.514$,
+$SE=0.631$, $t(58)=-2.399$, $p=.020$).
+
+The 95% confidence interval ranged from -2.778 to
+-0.251 and excluded zero.
+
+Participants whose average light exposure was one
+original predictor standard deviation higher exhibited
+approximately 1.51 hours less predicted sleep.
+
+A difference of 100 recorded units in average light
+exposure corresponded to approximately 31.6 minutes
+less predicted sleep for the participant with higher
+exposure.
+
+Therefore, the null hypothesis was rejected.
+
+However, the relatively wide confidence interval
+indicates uncertainty regarding the magnitude of
+this association.
+
+The reported coefficient tests and confidence intervals
+are conditional on the selected model and should be
+interpreted in light of the preceding exploratory
+predictor selection procedure.
+
+### Interpretation of Random Effects
+
+The estimated random intercept variance was 6.514
+(SD = 2.552), indicating substantial between-person
+variability in expected sleep duration at the centered
+time point after accounting for the retained predictors.
+
+The estimated variance of the random linear slope
+was 0.763 (SD = 0.873), reflecting individual differences
+in the rates of change in sleep duration at the centered
+time point.
+
+The random quadratic slope variance was estimated
+at 0.447 (SD = 0.669), indicating variability in
+the curvature of individual sleep duration trajectories.
+
+Although the population-average quadratic time
+coefficient was constrained to zero, the model allowed
+participants to exhibit individual quadratic deviations
+from the average linear trajectory.
+
+The estimated residual variance was 8.579 (SD = 2.929),
+representing the remaining within-person variability
+after accounting for the fixed and random effects.
+
+### Estimated Random-Effects Distribution
+
+The participant-specific random effects were assumed
+to follow a multivariate normal distribution with
+a zero mean vector and an unstructured variance-covariance
+matrix.
+
+$$
+\begin{pmatrix}
+u_{0i}\\
+u_{1i}\\
+u_{2i}
+\end{pmatrix}
+\sim
+N_3
+\left(
+\begin{pmatrix}
+0\\
+0\\
+0
+\end{pmatrix},
+\mathbf{G}
+\right)
+$$
+
+The estimated random-effects variance-covariance matrix
+was given by
+
+$$
+\widehat{\mathbf{G}}=
+\begin{pmatrix}
+6.5144&0.8857&-0.9744\\
+0.8857&0.7627&-0.2094\\
+-0.9744&-0.2094&0.4473
+\end{pmatrix}.
+$$
+
+### Estimated Random-Effects Correlation Matrix
+
+The corresponding random-effects correlation matrix
+was estimated as
+
+$$
+\widehat{\mathbf{Corr}}(\mathbf{u}_i)=
+\begin{pmatrix}
+1&0.3974&-0.5708\\
+0.3974&1&-0.3586\\
+-0.5708&-0.3586&1
+\end{pmatrix}.
+$$
+
+A positive correlation was observed between the
+random intercept and random linear slope
+($\hat{\rho}_{01}=0.397$).
+
+Participants with higher expected sleep duration
+at the centered time point tended to exhibit more
+positive linear rates of change at that point.
+
+A negative correlation was observed between the
+random intercept and random quadratic slope
+($\hat{\rho}_{02}=-0.571$).
+
+The random linear and quadratic slopes were also
+negatively correlated ($\hat{\rho}_{12}=-0.359$).
+
+These estimates describe the associations between
+individual differences in expected sleep duration,
+linear change and quadratic curvature.
+
+### Estimated Residual Covariance Structure
+
+The within-person residuals were assumed to follow
+a multivariate normal distribution with an AR(1)
+covariance structure.
+
+$$
+\boldsymbol{\epsilon}_i
+\sim N_{n_i}(\mathbf{0},\mathbf{R}_i)
+$$
+
+The estimated residual variance was 8.5786, and the
+estimated first-order autoregressive parameter was
+0.7121.
+
+The estimated residual covariance function was therefore
+given by
+
+$$
+\widehat{\operatorname{Cov}}
+(\epsilon_{it},\epsilon_{is})
+=
+8.5786(0.7121)^{|t-s|}.
+$$
+
+The estimated residual correlation was approximately
+0.712 for measurements separated by one calendar day,
+0.507 for measurements separated by two calendar days
+and 0.361 for measurements separated by three calendar
+days.
+
+For illustration, the estimated residual covariance
+matrix for four consecutive calendar days was
+
+$$
+\widehat{\mathbf{R}}_i=
+8.5786
+\begin{pmatrix}
+1&0.712&0.507&0.361\\
+0.712&1&0.712&0.507\\
+0.507&0.712&1&0.712\\
+0.361&0.507&0.712&1
+\end{pmatrix}.
+$$
+
+The estimated residual dependence decreased exponentially
+with increasing temporal distance between measurement
+occasions.
+
+Because measurement occasions were irregularly spaced,
+the participant-specific residual covariance matrices
+were determined by the actual calendar-day differences
+between observations.
+
+## Final Estimated Multilevel Model
+
+Based on the REML estimates, the final multilevel
+model for sleep duration was specified as follows.
+
+### Level 1 — Within-Person Model
+
+$$
+\begin{aligned}
+Y_{it}={}&\beta_{0i}+\beta_{1i}Time_{it}\\
+&+\beta_{2i}Time_{it}^{2}\\
+&-0.3736Foot_{WP,it}+\epsilon_{it}
+\end{aligned}
+$$
+
+### Level 2 — Between-Person Model
+
+$$
+\beta_{0i}=9.8305-1.5143Light_{BP,i}+u_{0i}
+$$
+
+$$
+\beta_{1i}=-0.0741+u_{1i}
+$$
+
+$$
+\beta_{2i}=u_{2i}
+$$
+
+### Combined Model
+
+$$
+\begin{aligned}
+Y_{it}={}&9.8305-0.0741Time_{it}\\
+&-0.3736Foot_{WP,it}\\
+&-1.5143Light_{BP,i}\\
+&+u_{0i}+u_{1i}Time_{it}\\
+&+u_{2i}Time_{it}^{2}+\epsilon_{it}
+\end{aligned}
+$$
+
+where $Time_{it}$ denotes standardized elapsed time,
+$Foot_{WP,it}$ represents the standardized within-person
+deviation in on-foot activity, and $Light_{BP,i}$
+represents the standardized between-person component
+of mean light exposure.
+
+The random effects were assumed to follow the
+distribution
+
+$$
+\begin{pmatrix}
+u_{0i}\\
+u_{1i}\\
+u_{2i}
+\end{pmatrix}
+\sim N_3
+\left(
+\begin{pmatrix}
+0\\
+0\\
+0
+\end{pmatrix},
+\begin{pmatrix}
+6.5144&0.8857&-0.9744\\
+0.8857&0.7627&-0.2094\\
+-0.9744&-0.2094&0.4473
+\end{pmatrix}
+\right).
+$$
+
+The within-person residuals were assumed to follow
+
+$$
+\boldsymbol{\epsilon}_i
+\sim N_{n_i}(\mathbf{0},\mathbf{R}_i),
+$$
+
+with the estimated covariance structure
+
+$$
+[\widehat{\mathbf{R}}_i]_{ts}
+=
+8.5786(0.7121)^{|d_{it}-d_{is}|},
+$$
+
+where $d_{it}$ and $d_{is}$ denote the corresponding
+measurement occasions in calendar days.
+
+### Preliminary Examination of Standardized Residuals
+
+The standardized within-group residuals ranged from
+-3.866 to 4.742, with a median of -0.154.
+
+Some standardized residuals exceeded an absolute
+value of three, indicating the presence of potentially
+unusual observations.
+
+Further graphical examination of normalized residuals
+was conducted to assess residual normality,
+homoscedasticity and remaining serial dependence.
+### Summary of the Final Model
+
+The final multilevel model identified two negative
+associations with sleep duration at different levels
+of analysis.
+
+At the within-person level, participants tended to
+sleep less on days when their on-foot activity exceeded
+their usual activity level.
+
+At the between-person level, participants with higher
+average light exposure tended to exhibit shorter
+sleep duration.
+
+There was insufficient evidence of a systematic
+population-average linear change in sleep duration.
+Nevertheless, the random-effects estimates indicated
+individual differences in expected sleep duration
+and temporal trajectories.
+
+The estimated AR(1) parameter indicated substantial
+short-term residual dependence, emphasizing the
+importance of accounting for temporal correlations
+in repeated measurements.
+
+The findings highlight the importance of distinguishing
+within-person and between-person associations when
+investigating longitudinal variation in sleep duration.
+
+Given the observational nature of the data and the
+exploratory model selection procedure, the estimated
+associations should be interpreted cautiously.
+
+## Final Residual Analysis
+
+Following the estimation of the final multilevel model
+using restricted maximum likelihood (REML), residual
+diagnostics were conducted to assess the adequacy of
+the selected model and its underlying assumptions.
+
+The diagnostic assessment focused on residual normality,
+homoscedasticity, remaining temporal dependence and
+the distribution of participant-specific random effects.
+
+Since the final model incorporated an AR(1) residual
+covariance structure, normalized residuals were examined
+to account for the estimated within-person residual
+dependence.
+
+Graphical diagnostic procedures were used to identify
+potential deviations from the model assumptions.
+
+### Extraction of Normalized Residuals
+
+```{r mlm-final-residuals}
+
+# Extract normalized conditional residuals.
+
+residuals_final <- residuals(
+  model_final,
+  type = "normalized",
+  level = 1
+)
+
+# Extract conditional fitted values.
+
+fitted_final <- fitted(
+  model_final,
+  level = 1
+)
+
+# Verify the number of observations.
+
+stopifnot(
+  length(residuals_final) == nrow(model_data),
+  length(fitted_final) == nrow(model_data)
+)
+
+# Create a diagnostic dataset.
+
+diagnostic_data <- data.frame(
+
+  id = model_data$id,
+
+  time_days = model_data$time_days,
+
+  time_z = model_data$time_z,
+
+  observed = model_data$sleep_duration,
+
+  fitted = as.numeric(fitted_final),
+
+  normalized_residuals = as.numeric(residuals_final)
+
+)
+
+# Examine the distribution of normalized residuals.
+
+summary(diagnostic_data$normalized_residuals)
+
+print(
+  c(
+    Mean = mean(residuals_final),
+    SD = sd(residuals_final),
+    Variance = var(residuals_final)
+  )
+)
+
+```
+
+### Distribution of Normalized Residuals
+
+Normalized conditional residuals were extracted from the final
+REML model to assess the distributional assumptions after
+accounting for the estimated AR(1) residual covariance structure.
+
+The normalized residuals had a mean of -0.047, a standard
+deviation of 0.988 and a variance of 0.976.
+
+These values were close to the expected mean of zero and
+variance of one, indicating that the residuals were approximately
+centered and appropriately scaled.
+
+However, the residuals ranged from -4.365 to 4.852, suggesting
+the presence of some extreme observations. Therefore, additional
+graphical diagnostics were conducted to assess normality,
+homoscedasticity and remaining serial dependence.
+
+### Residuals versus Fitted Values
+
+```{r mlm-final-residuals-fitted, fig.width=8, fig.height=5}
+
+# Examine homoscedasticity and model specification.
+
+plot(
+
+  diagnostic_data$fitted,
+
+  diagnostic_data$normalized_residuals,
+
+  main = "Normalized Residuals vs Fitted Values",
+
+  xlab = "Fitted Values",
+
+  ylab = "Normalized Residuals",
+
+  pch = 16,
+
+  col = adjustcolor("steelblue", alpha.f = 0.30)
+
+)
+
+# Horizontal reference line.
+
+abline(
+  h = 0,
+  col = "red",
+  lty = 2,
+  lwd = 2
+)
+
+# Add a smoothing curve.
+
+lines(
+
+  lowess(
+    diagnostic_data$fitted,
+    diagnostic_data$normalized_residuals
+  ),
+
+  col = "darkorange",
+  lwd = 2
+
+)
+
+```
+
+### Assessment of Linearity and Homoscedasticity
+
+Normalized residuals were plotted against conditional fitted
+values to evaluate the adequacy of the mean structure and
+the assumption of constant residual variance.
+
+The LOWESS smoothing curve remained approximately horizontal
+and close to zero across most of the fitted-value range.
+
+Although minor deviations were observed, there was no
+pronounced systematic curvature, suggesting that the
+specified mean structure was reasonably appropriate.
+
+However, the vertical spread of the residuals appeared
+somewhat larger at higher fitted values, indicating possible
+heteroscedasticity.
+
+Consequently, the assumption of constant residual variance
+may not have been fully satisfied.
+
+\[
+E(\epsilon_{it}\mid X_i,b_i)=0
+\]
+\[
+\operatorname{Var}(\epsilon_{it}\mid X_i,b_i)
+=\sigma_\epsilon^2
+\]
+
+### Normality of Residuals
+
+```{r mlm-final-qqplot, fig.width=7, fig.height=5}
+
+# Examine residual normality.
+
+qqnorm(
+
+  diagnostic_data$normalized_residuals,
+
+  main = "Normal Q-Q Plot of Normalized Residuals",
+
+  xlab = "Theoretical Quantiles",
+
+  ylab = "Sample Quantiles",
+
+  pch = 16,
+
+  col = adjustcolor("steelblue", alpha.f = 0.40)
+
+)
+
+qqline(
+
+  diagnostic_data$normalized_residuals,
+
+  col = "red",
+
+  lwd = 2
+
+)
+
+```
+
+### Assessment of Residual Normality
+
+A normal quantile-quantile (Q-Q) plot was examined to assess
+the normality of the normalized conditional residuals.
+
+The central part of the residual distribution followed the
+theoretical reference line reasonably well.
+
+However, noticeable deviations were observed in both tails,
+particularly in the upper tail, where several observations
+exceeded the expected theoretical quantiles.
+
+These findings suggest heavier tails than expected under
+a normal distribution, with more pronounced deviations
+among positive residuals.
+
+Therefore, the normality assumption was only approximately
+satisfied in the central part of the distribution, while
+substantial departures remained in the tails.
+
+### Distribution of Normalized Residuals
+
+```{r mlm-final-histogram, fig.width=8, fig.height=5}
+
+# Plot the distribution of normalized residuals.
+
+hist(
+
+  diagnostic_data$normalized_residuals,
+
+  breaks = 40,
+
+  probability = TRUE,
+
+  main = "Distribution of Normalized Residuals",
+
+  xlab = "Normalized Residuals",
+
+  ylab = "Density",
+
+  col = "lightblue",
+
+  border = "white"
+
+)
+
+# Empirical density.
+
+lines(
+
+  density(diagnostic_data$normalized_residuals),
+
+  col = "steelblue",
+
+  lwd = 2
+
+)
+
+# Standard normal density.
+
+curve(
+
+  dnorm(x, mean = 0, sd = 1),
+
+  add = TRUE,
+
+  col = "red",
+
+  lwd = 2,
+
+  lty = 2
+
+)
+
+legend(
+
+  "topright",
+
+  legend = c(
+    "Observed density",
+    "Standard normal density"
+  ),
+
+  col = c("steelblue", "red"),
+
+  lty = c(1, 2),
+
+  lwd = 2,
+
+  bty = "n"
+
+)
+
+```
+
+### Histogram of Normalized Residuals
+
+The histogram of normalized residuals was examined together
+with the corresponding theoretical normal density.
+
+Most residuals were concentrated around zero. However, the
+empirical distribution exhibited a more pronounced central
+peak and a longer right tail than the theoretical normal
+distribution.
+
+The histogram supported the findings of the Q-Q plot,
+indicating departures from normality, particularly in the
+upper tail of the residual distribution.
+
+### Residuals versus Time
+
+```{r mlm-final-residuals-time, fig.width=8, fig.height=5}
+
+# Examine remaining temporal patterns.
+
+plot(
+
+  diagnostic_data$time_days,
+
+  diagnostic_data$normalized_residuals,
+
+  main = "Normalized Residuals vs Time",
+
+  xlab = "Days Since First Measurement",
+
+  ylab = "Normalized Residuals",
+
+  pch = 16,
+
+  col = adjustcolor("steelblue", alpha.f = 0.30)
+
+)
+
+# Horizontal reference line.
+
+abline(
+
+  h = 0,
+
+  col = "red",
+
+  lty = 2,
+
+  lwd = 2
+
+)
+
+# Add a smoothing curve.
+
+lines(
+
+  lowess(
+    diagnostic_data$time_days,
+    diagnostic_data$normalized_residuals
+  ),
+
+  col = "darkorange",
+
+  lwd = 2
+
+)
+
+```
+
+### Assessment of Residual Patterns Over Time
+
+Normalized residuals were plotted against elapsed calendar
+days to investigate whether systematic temporal patterns
+remained after fitting the final model.
+
+The smoothing curve remained approximately horizontal and
+close to zero throughout most of the observation period.
+
+No pronounced increasing, decreasing or quadratic pattern
+was observed.
+
+These findings support the adequacy of the selected temporal
+mean structure, consisting of a population-level linear time
+effect and participant-specific random linear and quadratic
+time effects.
+
+However, fewer observations were available toward the end
+of the observation period, limiting the assessment of residual
+patterns at later measurement occasions.
+
+### Autocorrelation of Normalized Residuals
+
+```{r mlm-final-acf, fig.width=8, fig.height=5}
+
+# Calculate the autocorrelation function
+# of normalized residuals within participants.
+
+acf_final <- nlme::ACF(
+
+  model_final,
+
+  resType = "normalized",
+
+  maxLag = 20
+
+)
+
+# Report autocorrelation estimates.
+
+print(acf_final)
+
+# Plot the autocorrelation function.
+
+print(
+
+  plot(
+
+    acf_final,
+
+    alpha = 0.05,
+
+    main = "ACF of Final Normalized Residuals"
+
+  )
+
+)
+
+```
+
+### Assessment of Remaining Residual Autocorrelation
+
+The autocorrelation function (ACF) of the normalized
+conditional residuals was examined to assess whether the
+selected AR(1) covariance structure adequately accounted
+for within-participant serial dependence.
+
+The estimated autoregressive parameter of the final model
+was $\widehat{\phi}=0.7121$.
+
+After accounting for the AR(1) structure, the normalized
+residuals exhibited a negative autocorrelation of approximately
+-0.143 at the first observation lag, which exceeded the
+plotted pointwise confidence bounds.
+
+Autocorrelations at subsequent lags were generally close
+to zero, with absolute values of approximately 0.035 or less
+for lags 2 through 20.
+
+Because measurement occasions were irregularly spaced,
+successive observations did not necessarily correspond
+to consecutive calendar days.
+
+Therefore, an additional diagnostic was conducted using
+pairs of observations separated by exactly one calendar day.
+
+The estimated correlation between normalized residuals
+for consecutive calendar days was 0.072, based on 72
+observation pairs.
+
+Although this correlation was relatively small, the limited
+number of consecutive-day pairs restricts the precision
+of this assessment.
+
+Overall, the AR(1) structure accounted for substantial
+temporal dependence. Nevertheless, some residual serial
+dependence remained, particularly at the first observation
+lag.
+
+### Residual Correlation Between Consecutive Calendar Days
+
+```{r mlm-final-calendar-correlation}
+
+# Order observations by participant and calendar time.
+
+diagnostic_data <- diagnostic_data[
+
+  order(
+    diagnostic_data$id,
+    diagnostic_data$time_days
+  ),
+
+]
+
+# Identify observations separated by exactly
+# one calendar day within the same participant.
+
+consecutive_days_final <- which(
+
+  diff(as.integer(factor(diagnostic_data$id))) == 0 &
+
+  diff(diagnostic_data$time_days) == 1
+
+)
+
+# Report the number of consecutive-day pairs.
+
+print(
+  c(
+    Consecutive_day_pairs =
+      length(consecutive_days_final)
+  )
+)
+
+# Calculate the remaining one-day residual correlation.
+
+if (length(consecutive_days_final) >= 2) {
+
+  lag1_final <- cor(
+
+    diagnostic_data$normalized_residuals[
+      consecutive_days_final
+    ],
+
+    diagnostic_data$normalized_residuals[
+      consecutive_days_final + 1
+    ],
+
+    use = "complete.obs"
+
+  )
+
+} else {
+
+  lag1_final <- NA_real_
+
+}
+
+print(
+  c(
+    Lag1_residual_correlation = lag1_final
+  )
+)
+
+```
+
+
+### Examination of Random-Effects Distributions
+
+```{r mlm-final-random-effects-qq, fig.width=10, fig.height=4.5}
+
+# Extract participant-specific random-effect predictions.
+
+random_effects_final <- nlme::ranef(model_final)
+
+# Report descriptive statistics.
+
+summary(random_effects_final)
+
+# Save graphical settings.
+
+old_par <- par(no.readonly = TRUE)
+
+par(
+  mfrow = c(1, 3),
+  mar = c(4, 4, 3, 1)
+)
+
+# Random intercept.
+
+qqnorm(
+
+  random_effects_final[["(Intercept)"]],
+
+  main = "Random Intercept",
+
+  pch = 16,
+
+  col = "steelblue"
+
+)
+
+qqline(
+
+  random_effects_final[["(Intercept)"]],
+
+  col = "red",
+
+  lwd = 2
+
+)
+
+# Random linear slope.
+
+qqnorm(
+
+  random_effects_final[["time_z"]],
+
+  main = "Random Linear Slope",
+
+  pch = 16,
+
+  col = "steelblue"
+
+)
+
+qqline(
+
+  random_effects_final[["time_z"]],
+
+  col = "red",
+
+  lwd = 2
+
+)
+
+# Random quadratic slope.
+
+qqnorm(
+
+  random_effects_final[["time_z2"]],
+
+  main = "Random Quadratic Slope",
+
+  pch = 16,
+
+  col = "steelblue"
+
+)
+
+qqline(
+
+  random_effects_final[["time_z2"]],
+
+  col = "red",
+
+  lwd = 2
+
+)
+
+# Restore graphical settings.
+
+par(old_par)
+
+```
+
+### Assessment of Random-Effects Normality
+
+The distributional assumptions of the random effects were
+examined using separate normal Q-Q plots for the predicted
+random intercepts, random linear slopes and random quadratic
+slopes.
+
+The final model assumed that the participant-specific random
+effects followed a multivariate normal distribution:
+
+$$
+\mathbf{u}_i \sim N_3(\mathbf{0},\mathbf{D}).
+$$
+
+The estimated random-effects covariance matrix was
+
+$$
+\widehat{\mathbf{D}}=
+\begin{pmatrix}
+6.5144 & 0.8857 & -0.9744\\
+0.8857 & 0.7627 & -0.2094\\
+-0.9744 & -0.2094 & 0.4473
+\end{pmatrix}.
+$$
+
+The predicted random effects generally followed the
+theoretical normal reference lines in the central parts
+of their distributions.
+
+Some departures were observed in the tails, particularly
+in the upper tail of the random intercepts, the lower tail
+of the random linear slopes and the upper tail of the
+random quadratic slopes.
+
+Overall, the plots suggested approximate marginal normality
+with some tail deviations.
+
+However, these diagnostics should be interpreted cautiously
+because they are based on predicted random effects subject
+to shrinkage and a sample of 60 participants. Separate
+univariate Q-Q plots cannot establish multivariate normality.
+
+
+### Examination of Extreme Residuals
+
+```{r mlm-final-extreme-residuals}
+
+# Identify potentially unusual observations.
+
+extreme_residuals <- diagnostic_data[
+
+  abs(
+    diagnostic_data$normalized_residuals
+  ) > 3,
+
+]
+
+# Number of extreme residuals.
+
+n_extreme <- nrow(extreme_residuals)
+
+# Percentage of extreme residuals.
+
+percentage_extreme <-
+
+  100 * n_extreme / nrow(diagnostic_data)
+
+# Report results.
+
+print(
+
+  c(
+
+    Number_of_extreme_residuals = n_extreme,
+
+    Percentage_of_extreme_residuals =
+      percentage_extreme
+
+  )
+
+)
+
+# Order observations by absolute residual magnitude.
+
+extreme_residuals <- extreme_residuals[
+
+  order(
+
+    abs(extreme_residuals$normalized_residuals),
+
+    decreasing = TRUE
+
+  ),
+
+]
+
+# Inspect the ten most extreme observations.
+
+print(
+
+  head(
+    extreme_residuals,
+    10
+  )
+
+)
+
+```
+
+### Identification of Extreme Residuals
+
+Potentially unusual observations were identified using
+an absolute normalized residual threshold of three:
+
+$$
+|e_{it}^{*}|>3.
+$$
+
+Among the 5,853 observations included in the final model,
+94 observations (1.61%) exceeded this threshold.
+
+This proportion was larger than the approximately 0.27%
+expected under a standard normal distribution and was
+consistent with the heavier tails observed in the Q-Q
+plot and histogram.
+
+Several flagged observations corresponded to unusually
+long recorded sleep durations, including values exceeding
+20 hours.
+
+These observations warrant further examination regarding
+measurement quality and the operational definition of
+sleep duration.
+
+Extreme residuals alone do not establish that observations
+are erroneous or influential. Therefore, observations were
+not excluded solely on the basis of their residual magnitude.
+
+### Overall Assessment of Model Assumptions
+
+The final residual analysis indicated that the selected
+multilevel model provided a reasonably adequate representation
+of the mean structure of sleep duration.
+
+The normalized residuals were approximately centered around
+zero and had a variance close to one. No pronounced systematic
+patterns were observed across fitted values or elapsed
+calendar days.
+
+Nevertheless, several departures from the model assumptions
+were identified. The residual distribution exhibited heavier
+tails than expected under normality, particularly in the
+upper tail, and some evidence of heterogeneous residual
+variance was observed.
+
+Furthermore, the AR(1) covariance structure accounted for
+substantial within-participant temporal dependence, although
+some negative autocorrelation remained at the first
+observation lag.
+
+The predicted random effects showed approximate marginal
+normality, with some deviations in the tails.
+
+A total of 94 observations (1.61%) had absolute normalized
+residuals greater than three, indicating the presence of
+potentially unusual observations.
+
+Considering the model comparison results, parameter
+estimation stability and residual diagnostics, the selected
+model was retained as the working model for interpretation.
+
+However, the remaining departures from normality, possible
+heteroscedasticity and residual serial dependence should
+be considered when interpreting the estimated standard
+errors, confidence intervals and statistical significance
+of the fixed effects.
+
+
+### Model Assumptions
+
+The final multilevel model assumes that the
+participant-specific random effects follow a
+multivariate normal distribution:
+
+$$
+\mathbf{u}_i\sim N_3(\mathbf{0},\mathbf{G}).
+$$
+
+The within-person residuals are assumed to follow
+a multivariate normal distribution with an AR(1)
+covariance structure:
+
+$$
+\boldsymbol{\epsilon}_i
+\sim N_{n_i}(\mathbf{0},\mathbf{R}_i).
+$$
+
+The random effects and within-person residuals
+are assumed to be independent.
+
+After accounting for the estimated residual covariance
+structure, normalized residuals are expected to be
+approximately centered around zero, exhibit a
+relatively constant variance and display little
+remaining serial dependence.
